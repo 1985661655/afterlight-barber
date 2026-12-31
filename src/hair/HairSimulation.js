@@ -2,14 +2,16 @@ import * as THREE from 'three';
 import { HAIR_PALETTES } from './HairPalettes.js';
 
 /**
- * Zone IDs matching anatomical regions of LeePerrySmith.glb (in raw head-mesh units before 0.054 scale):
- *  0 = crown (top skull)
- *  1 = fringe (front hairline & forehead bangs)
- *  2 = left_side (left temple & above-ear taper)
- *  3 = right_side (right temple & above-ear taper)
- *  4 = back_nape (back of head & nape)
- *  5 = sideburns (strips in front of ears)
- *  6 = beard (jawline, chin, cheeks, mustache)
+ * Anatomical hair zones calibrated across our 3 unified CC0 open-eyed head models
+ * (female_paris.glb, female_amara.glb, male_classic.glb).
+ * All 3 normalized GLBs face +Z with:
+ *   Top Crown: Y ≈ +0.94..+0.95
+ *   Forehead hairline: Y ≈ +0.52, Z > +0.20
+ *   Open Eyes: |X| ≈ 0.11..0.33, Y ≈ +0.16..+0.31, Z > +0.34  (STRICTLY EXCLUDED)
+ *   Nose tip:  X ≈ 0, Y ≈ -0.02..+0.10, Z ≈ +0.66             (STRICTLY EXCLUDED)
+ *   Ears:      |X| > 0.41, Y ≈ -0.06..+0.36, Z ∈ [-0.24,+0.16](STRICTLY EXCLUDED)
+ *   Mouth:     |X| < 0.22, Y ∈ [-0.25,-0.05], Z > +0.40       (STRICTLY EXCLUDED)
+ *   Chin:      Y ≈ -0.38, Z ≈ +0.50
  */
 export const ZONES = {
   CROWN: 0,
@@ -22,116 +24,158 @@ export const ZONES = {
 };
 
 /**
- * Classifies a point (x, y, z) on LeePerrySmith's raw mesh into scalp/beard hair density & zone.
- * Calibrated directly against the real scanned landmarks of LeePerrySmith.glb:
- *   Top Crown: (-0.07, 3.97, -0.09), Brow: (0.11, 2.20, 2.21), Nose: (-0.09, 1.10, 2.59),
- *   Ears: (x = -1.90 / +1.72, y = 1.50, z = -0.16), Chin: (-0.08, -0.82, 1.25), Back: (-0.07, 2.05, -1.99)
+ * Classifies a point (x, y, z) on the normalized CC0 head geometry into hair zone, density & max length.
  */
-function classifyHeadPoint(x, y, z, nx, ny, nz) {
-  // Center X gently around face symmetry axis (-0.08)
-  const cx = x + 0.08;
-  const ax = Math.abs(cx);
+function classifyHeadPoint(x, y, z, nx, ny, nz, gender = 'female', hasBeard = false) {
+  const ax = Math.abs(x);
 
-  // Exclude shoulders, lower neck, ear pinnae protrusions, eyes, nose, and mouth!
-  if (y < -1.02) return null;
+  // Exclude neck & shoulders cleanly
+  if (y < -0.44) return null;
 
-  // Exclude protruding ear pinna strictly so hair hugs naturally behind & around the ear!
-  if (ax > 1.50 && y > 0.82 && y < 2.12 && z > -0.46 && z < 0.26) return null;
+  // Strictly exclude open eyes, brows, nose bridge, and cheeks so eyes stay crystal-clear & expressive!
+  if (z > 0.28 && y > -0.06 && y < 0.49) return null;
+  if (z > 0.36 && ax < 0.36 && y > 0.10 && y < 0.50) return null;
+
+  // Strictly exclude protruding ears (pinnae) so hair tucks cleanly over & behind the ears!
+  if (ax > 0.41 && y > -0.07 && y < 0.37 && z > -0.24 && z < 0.16) return null;
+
+  const isFemale = gender === 'female';
 
   // 1. SCALP HAIRLINE CURVE
-  // Natural male hairline: highest at center forehead (~2.54), sweeps cleanly around temples,
-  // hugs tightly behind ears, and tapers down to nape at y ≈ 0.36!
-  const foreheadLine = 2.54 + Math.min(ax, 1.1) * 0.08 - Math.pow(Math.max(0, ax - 0.85), 2.0) * 0.24;
-  const isCrownOrTop = y >= 2.86 && z > -2.1 && z < 2.2;
-  const isFringe = y >= foreheadLine && y < 2.95 && z >= 0.72;
-  const isBack = z < -0.35 && y >= 0.36 + Math.max(0, ax - 1.05) * 0.42 && ny > -0.65;
-  // Side temples above & smoothly behind ears
-  const earArchY = 1.72 + Math.exp(-Math.pow((z + 0.08) / 0.44, 2.0)) * 0.44;
-  const isSide = ax >= 0.82 && z >= -0.65 && z < 0.92 && y >= earArchY && y < 2.92;
-  // Sideburns right in front of the ears
-  const isSideburn = ax >= 1.12 && ax <= 1.56 && z >= 0.24 && z <= 0.86 && y >= 0.50 && y < earArchY + 0.08;
+  const foreheadLine = (isFemale ? 0.575 : 0.575) + Math.min(ax, 0.26) * 0.05 - Math.pow(Math.max(0, ax - 0.25), 2.0) * 0.36;
+  const isCrown = y >= 0.64 && z > -0.62 && z < 0.52;
+  const isFringe = y >= foreheadLine && y < 0.66 && z >= 0.14 && ny > -0.15;
 
-  if (isCrownOrTop) {
-    return { zone: ZONES.CROWN, density: 1.0, maxPhysicalLen: 0.068 };
+  const earArchY = 0.28 + Math.exp(-Math.pow((z + 0.04) / 0.17, 2.0)) * 0.14;
+  const isSide = ax >= 0.24 && z >= -0.26 && z < 0.28 && y >= earArchY && y < 0.66;
+
+  const napeFloor = (isFemale ? -0.28 : -0.31) + Math.max(0, ax - 0.26) * 0.48;
+  const isBack = z < -0.12 && y >= napeFloor && ny > -0.62;
+
+  const isSideburn =
+    !isFemale &&
+    ax >= 0.33 &&
+    ax <= 0.46 &&
+    z >= 0.07 &&
+    z <= 0.26 &&
+    y >= -0.02 &&
+    y < earArchY + 0.04;
+
+  if (isCrown) {
+    return {
+      zone: ZONES.CROWN,
+      density: 1.0,
+      maxPhysicalLen: isFemale ? 0.230 : 0.070,
+    };
   }
   if (isFringe) {
-    return { zone: ZONES.FRINGE, density: 0.96, maxPhysicalLen: 0.064 };
+    const templeWeight = THREE.MathUtils.smoothstep(ax, 0.05, 0.34);
+    return {
+      zone: ZONES.FRINGE,
+      density: isFemale ? 0.96 : 0.96,
+      maxPhysicalLen: isFemale ? 0.175 + templeWeight * 0.055 : 0.056,
+    };
   }
   if (isSide) {
     return {
-      zone: cx < 0 ? ZONES.LEFT_SIDE : ZONES.RIGHT_SIDE,
-      density: 0.95,
-      maxPhysicalLen: 0.048,
+      zone: x < 0 ? ZONES.LEFT_SIDE : ZONES.RIGHT_SIDE,
+      density: 0.96,
+      maxPhysicalLen: isFemale ? 0.220 : 0.050,
     };
   }
   if (isSideburn) {
-    return { zone: ZONES.SIDEBURNS, density: 0.84, maxPhysicalLen: 0.024 };
+    return {
+      zone: ZONES.SIDEBURNS,
+      density: 0.84,
+      maxPhysicalLen: 0.022,
+    };
   }
   if (isBack) {
-    // Taper natural density softly at bottom nape line
-    const napeFade = THREE.MathUtils.clamp((y - 0.36) / 0.42, 0.35, 1.0);
-    return { zone: ZONES.BACK_NAPE, density: 0.96 * napeFade, maxPhysicalLen: 0.056 };
+    const napeFade = THREE.MathUtils.clamp((y - napeFloor) / 0.16, 0.42, 1.0);
+    return {
+      zone: ZONES.BACK_NAPE,
+      density: 0.98 * napeFade,
+      maxPhysicalLen: isFemale ? 0.230 : 0.055,
+    };
   }
 
-  // 2. BEARD & MUSTACHE REGION
-  // Exclude mouth/lips cleanly (y in [-0.02..0.48], ax < 0.66, z > 1.62)
-  const inMouth = y > -0.02 && y < 0.48 && ax < 0.66 && z > 1.60;
-  const isMustache = y >= 0.48 && y <= 0.72 && ax < 0.68 && z > 1.80 && !inMouth;
-  const cheekLine = 0.16 + Math.max(0, ax - 0.72) * 0.42;
-  const isJawBeard =
-    !inMouth &&
-    z > 0.36 &&
-    y >= -0.94 &&
-    y <= cheekLine &&
-    (y > -0.78 || z > 0.84) &&
-    ny > -0.82;
+  // 2. MALE BEARD & MUSTACHE (sleek close-hugging jaw/chin trim, only on male models!)
+  if (hasBeard) {
+    const inMouth = y > -0.23 && y < -0.055 && ax < 0.22 && z > 0.38;
+    const isMustache = y >= -0.055 && y <= 0.020 && ax < 0.20 && z > 0.44 && !inMouth;
+    const cheekLine = -0.11 + Math.max(0, ax - 0.21) * 0.42;
+    const isJawBeard =
+      !inMouth &&
+      z > 0.08 &&
+      y >= -0.40 &&
+      y <= cheekLine &&
+      (y > -0.34 || z > 0.20) &&
+      ny > -0.80;
 
-  if (isMustache) {
-    return { zone: ZONES.BEARD, density: 0.82, maxPhysicalLen: 0.017 };
-  }
-  if (isJawBeard) {
-    return { zone: ZONES.BEARD, density: 0.88, maxPhysicalLen: 0.026 };
+    if (isMustache) {
+      return { zone: ZONES.BEARD, density: 0.82, maxPhysicalLen: 0.013 };
+    }
+    if (isJawBeard) {
+      return { zone: ZONES.BEARD, density: 0.88, maxPhysicalLen: 0.019 };
+    }
   }
 
   return null;
 }
 
 /**
- * Computes a smooth, continuous anatomical hair growth flow direction across the entire head
- * (eliminating any hard seam between crown, sides, and back while keeping a natural crown whorl
- * and gently swept forehead fringe!).
+ * Computes a smooth C1 continuous hair growth tangent field across the head.
+ * Uses a natural Parisian 7:3 side sweep for females with ZERO bald triangle gap and clear open eyes,
+ * and an authentic swept-up pompadour/crop flow for males!
  */
-function computeAnatomicalFlow(pos, normal, zone) {
+function computeAnatomicalFlow(pos, normal, zone, gender = 'female') {
   const flow = new THREE.Vector3();
+  const isFemale = gender === 'female';
 
   if (zone === ZONES.BEARD || zone === ZONES.SIDEBURNS) {
-    flow.set(pos.x * 0.14, -0.96, 0.14);
-  } else {
-    // 1. Natural downward gravity drape around sides & back
-    const downFlow = new THREE.Vector3(pos.x * 0.14, -0.94, pos.z < 0 ? -0.22 : -0.18).normalize();
+    // Sleek close jaw-hugging downward beard flow
+    flow.set(pos.x * 0.08, -0.98, 0.06);
+  } else if (isFemale) {
+    // Perfectly aligned Parisian parting axis (x = 0.0) matching vertex shader fSideSgn!
+    const sideDir = pos.x >= 0.0 ? 1.0 : -1.0;
 
-    // 2. Real human crown whorl radiating gently outward & forward-right from (0.18, 3.85, -0.45)
-    const dx = pos.x - 0.18;
-    const dz = pos.z + 0.45;
-    const radial = new THREE.Vector3(dx, -0.28, dz);
-    if (radial.lengthSq() < 1e-4) radial.set(0.2, -0.2, 0.8);
-    radial.normalize();
-    // Slight Parisian side-swept styling bias
-    const crownFlow = radial.clone().add(new THREE.Vector3(0.32, -0.18, 0.28)).normalize();
+    // Sleek downward drape curving gently behind cheeks & ears
+    const sideSweepX = pos.z > 0.0 ? sideDir * 0.72 : pos.x * 0.16;
+    const backSweepZ = pos.z > 0.04 ? -0.78 : pos.z < -0.12 ? -0.18 : -0.38;
+    const downFlow = new THREE.Vector3(sideSweepX, -0.88, backSweepZ).normalize();
 
-    // 3. Smooth C1 transition from downward side/back drape to crown whorl over y in [2.35..3.35]!
-    const crownT = THREE.MathUtils.smoothstep(pos.y, 2.35, 3.35);
+    // Crown flows softly back & sideways with smooth root coverage
+    const crownFlow = new THREE.Vector3(sideDir * 0.75, -0.26, -0.68).normalize();
+    const crownT = THREE.MathUtils.smoothstep(pos.y, 0.58, 0.88);
     flow.copy(downFlow).lerp(crownFlow, crownT);
 
-    // 4. Gently sweep forehead fringe diagonally right & slightly lifted so eyes stay clear
-    const fringeT = THREE.MathUtils.smoothstep(pos.z, 0.75, 1.85) * THREE.MathUtils.smoothstep(pos.y, 2.35, 2.75);
+    // Forehead hairline sweeps gracefully back toward the temples (ZERO strands dropping across eyes!)
+    const fringeT = THREE.MathUtils.smoothstep(pos.z, 0.12, 0.40) * THREE.MathUtils.smoothstep(pos.y, 0.54, 0.74);
     if (fringeT > 0.001) {
-      const fringeFlow = new THREE.Vector3(0.72, 0.12, 0.36).normalize();
-      flow.lerp(fringeFlow, fringeT * 0.78);
+      const templeSweep = new THREE.Vector3(sideDir * 0.92, -0.05, -0.62).normalize();
+      flow.lerp(templeSweep, fringeT * 0.92);
+    }
+  } else {
+    // Male natural crown whorl + lifted side-swept forehead crop (eyes stay 100% clear!)
+    const downFlow = new THREE.Vector3(pos.x * 0.16, -0.95, pos.z < 0 ? -0.20 : -0.16).normalize();
+    const dx = pos.x - 0.05;
+    const dz = pos.z + 0.14;
+    const radial = new THREE.Vector3(dx, -0.18, dz);
+    if (radial.lengthSq() < 1e-4) radial.set(0.2, -0.2, 0.8);
+    radial.normalize();
+    const crownFlow = radial.clone().add(new THREE.Vector3(0.45, 0.18, 0.12)).normalize();
+
+    const crownT = THREE.MathUtils.smoothstep(pos.y, 0.52, 0.82);
+    flow.copy(downFlow).lerp(crownFlow, crownT);
+
+    const fringeT = THREE.MathUtils.smoothstep(pos.z, 0.18, 0.46) * THREE.MathUtils.smoothstep(pos.y, 0.52, 0.70);
+    if (fringeT > 0.001) {
+      // Gently swept up and to the right above the browline!
+      const fringeFlow = new THREE.Vector3(0.82, 0.42, -0.18).normalize();
+      flow.lerp(fringeFlow, fringeT * 0.88);
     }
   }
 
-  // Project onto scalp tangent plane cleanly
   flow.addScaledVector(normal, -flow.dot(normal));
   if (flow.lengthSq() < 1e-5) flow.set(0, -1, 0);
   flow.normalize();
@@ -139,19 +183,18 @@ function computeAnatomicalFlow(pos, normal, zone) {
 }
 
 /**
- * Builds the curved 5-segment tapered hair strand blade geometry (used by InstancedMesh).
- * Local space: Y goes 0 (root) -> 1 (tip), X width tapers smoothly to a fine hair point.
+ * Builds a silky 7-segment curved tapered ribbon strand blade geometry so 3D helical waves & wool-curls
+ * bend smoothly without faceted kinks!
  */
 function createStrandBladeGeometry() {
-  const segs = 5;
+  const segs = 7;
   const positions = [];
   const uvs = [];
   const indices = [];
 
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    // Taper width sharply near tip for organic feathery strands
-    const halfW = (1.0 - Math.pow(t, 1.55)) * 0.5 + 0.04 * (1.0 - t);
+    const halfW = (1.0 - Math.pow(t, 1.55)) * 0.5 + 0.045 * (1.0 - t);
     positions.push(-halfW, t, 0);
     positions.push(halfW, t, 0);
     uvs.push(0, t);
@@ -174,14 +217,15 @@ function createStrandBladeGeometry() {
 }
 
 /**
- * 16,500+ GPU-Instanced Dynamic Curved Hair & Beard Strand Engine + Physical Falling Clippings!
- * Features:
- * - Kajiya-Kay / Scheuermann dual-shifted anisotropic specular highlights (MIT-inspired)
- * - Calibrated multi-tone root-to-tip melanin shading (from MIT threejs-hair-shader)
- * - Real C++ Baked 3D Ambient-Cube GI (toggles live with G key!) + Golden-Hour Rim Backlight
- * - 3D Spatial Hash acceleration (<0.15ms cutting!) + Undo snapshot stack
- * - Live spring-damper comb/wind physics + wetness clumping + shaving foam coating
- * - 2,400 physical 3D cut hair clippings bursting off blades & piling on the oak floor!
+ * Full-Service 4-Stage GPU Hair Physics Engine (洗 · 剪 · 染 · 烫):
+ * - 18,000 (13,000 on mobile) 7-segment GPU-instanced Kajiya-Kay anisotropic hair ribbons
+ * - Multi-model open-eyed Female & Male dynamic head resampling + GPU head-collision drape pushout
+ * - Stage 1 (Wash): Shampoo iridescent foam + 3D soap bubbles + Chrome shower water streams + Localized ionic hairdryer
+ * - Stage 2 (Cut): GoldFX Clipper (#0-#5), Japanese Shears, Chrome Safety Razor, Shaving Lather + Dyed 3D falling clippings!
+ * - Stage 3 (Dye): Real-time per-strand 3D pigment painting (`aDye`) + 1-tap Full-Head / Parisian Ombré modes!
+ * - Stage 4 (Perm): Real-time per-strand 3D helical wave & wool-curl physics (`aCurl`) + Ionic Straightener + Rising steam!
+ * - Strictly localized combing (NO global head sway!) & spatially attenuated hairdryer airstream!
+ * - 100% Apple Silicon Metal WebGL2 NaN-safe!
  */
 export class HairSimulation {
   constructor(clientHead, worldRoot, sharedUniforms) {
@@ -189,39 +233,50 @@ export class HairSimulation {
     this.worldRoot = worldRoot;
     this.sharedUniforms = sharedUniforms;
 
-    this.strandCount = 16500;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 820;
+    this.strandCount = isMobile ? 13000 : 18000;
     this.strands = [];
     this.instancedMesh = null;
     this.material = null;
+    this.builtModelId = null;
 
     // GPU Dynamic Instance Attributes
     this.aRootPos = null;
     this.aRootNorm = null;
     this.aFlowDir = null;
-    this.aParams = null; // (length, thickness, curlSeed, wetness)
-    this.aState = null;  // (combX, combZ, foamAmt, guideDelta)
+    this.aParams = null; // (physLen, width, seed, wetness)
+    this.aState = null;  // (combX, combZ, foamAmt, guideExcess)
+    this.aDye = null;    // (dyeR, dyeG, dyeB, dyeStrength) — Linear RGB!
+    this.aCurl = null;   // (curlAmp, curlFreq, cleanRatio, greaseAmt)
 
-    // 3D Spatial Hash Grid in raw head space ([-2.5..2.5] x [-1.2..4.2] x [-2.5..2.8])
+    // 3D Spatial Hash Grid in normalized raw CC0 head space
     this.gridDim = 16;
-    this.gridMin = new THREE.Vector3(-2.4, -1.2, -2.4);
-    this.gridMax = new THREE.Vector3(2.4, 4.2, 2.8);
+    this.gridMin = new THREE.Vector3(-0.95, -0.55, -0.85);
+    this.gridMax = new THREE.Vector3(0.95, 1.05, 0.85);
     this.gridBuckets = [];
 
-    // Undo history (stores Float32Array length snapshots)
+    // Undo history (stores full cut + dye + curl snapshots!)
     this.undoStack = [];
-    this.strokeChanged = false;
 
-    // Active palette
     this.paletteKey = 'Parisian Chestnut';
+    this.activeClient = null;
+    this.activeDyeHex = '#d87a8c';
+    this.activeDyeLinear = new THREE.Color('#d87a8c').convertSRGBToLinear();
+
     this.hairUniforms = {
-      uTipColor: { value: new THREE.Color('#4b3120') },
-      uRootColor: { value: new THREE.Color('#22130a') },
-      uSpecTint: { value: new THREE.Color('#d8a67c') },
+      uTipColor: { value: new THREE.Color('#563824').convertSRGBToLinear() },
+      uRootColor: { value: new THREE.Color('#25150b').convertSRGBToLinear() },
+      uSpecTint: { value: new THREE.Color('#dfb086').convertSRGBToLinear() },
       uSeedVar: { value: 0.34 },
-      uRoughness: { value: 0.48 },
-      uHeadScale: { value: this.head.skinScale },
+      uRoughness: { value: 0.46 },
+      uHeadScaleVec: { value: new THREE.Vector3(0.172, 0.172, 0.172) },
+      uHeadYOffset: { value: 0.045 },
+      uIsFemale: { value: 1.0 },
       uTime: sharedUniforms.uTime,
+      // Spatially localized hairdryer wind (ONLY blows strands inside uWindRadius of uWindOrigin!)
       uWindVec: { value: new THREE.Vector3(0, 0, 0) },
+      uWindOrigin: { value: new THREE.Vector3(0, 0, 0) },
+      uWindRadius: { value: 0.14 },
       uSunDir: sharedUniforms.uSunDir,
       uSunColor: sharedUniforms.uSunColor,
       uProbeCube: sharedUniforms.uProbeCube,
@@ -230,29 +285,49 @@ export class HairSimulation {
       uGuideVisible: sharedUniforms.uGuideVisible,
     };
 
-    // Physical 3D Cut Hair Clippings & Water Mist/Foam Burst Particles!
-    this.maxClippings = 2400;
+    // Physical 3D Cut Hair Clippings (per-instance dyed color!)
+    this.maxClippings = isMobile ? 1400 : 2400;
     this.clipCursor = 0;
     this.clipMesh = null;
     this.clipData = [];
     this.dummyObj = new THREE.Object3D();
+    this.tmpColor = new THREE.Color();
 
-    this.maxMist = 320;
-    this.mistCursor = 0;
-    this.mistPoints = null;
-    this.mistPos = new Float32Array(this.maxMist * 3);
-    this.mistVel = new Float32Array(this.maxMist * 3);
-    this.mistLife = new Float32Array(this.maxMist);
-    this.mistColor = new Float32Array(this.maxMist * 3);
+    // Multi-FX Particle Pool: Soap Bubbles, Shower Water Streams, Thermal Steam Wisps, Dye Sparkles!
+    this.maxParticles = isMobile ? 280 : 480;
+    this.fxCursor = 0;
+    this.fxPoints = null;
+    this.fxPos = new Float32Array(this.maxParticles * 3);
+    this.fxVel = new Float32Array(this.maxParticles * 3);
+    this.fxLife = new Float32Array(this.maxParticles);
+    this.fxGrav = new Float32Array(this.maxParticles); // positive=water drops, negative=rising bubbles/steam!
+    this.fxColor = new Float32Array(this.maxParticles * 3);
   }
 
   init() {
-    this._sampleStrandsFromHeadMesh();
-    this._buildSpatialGrid();
     this._buildInstancedHairMesh();
     this._buildCutHairClippings();
-    this._buildMistParticles();
+    this._buildFxParticles();
+    this.rebuildForCurrentHead();
     this.setPalette(this.paletteKey);
+  }
+
+  /**
+   * Re-samples all 18,000 strands cleanly onto whichever female or male CC0 head model is currently active!
+   */
+  rebuildForCurrentHead() {
+    this._syncHeadTransformUniforms();
+    this._sampleStrandsFromHeadMesh();
+    this._buildSpatialGrid();
+    this._uploadStaticRootAttributes();
+    this.builtModelId = this.head.activeModelId;
+  }
+
+  _syncHeadTransformUniforms() {
+    if (!this.head || !this.head.headMesh) return;
+    this.hairUniforms.uHeadScaleVec.value.copy(this.head.headMesh.scale);
+    this.hairUniforms.uHeadYOffset.value = this.head.headMesh.position.y;
+    this.hairUniforms.uIsFemale.value = this.head.activeProfile.gender === 'female' ? 1.0 : 0.0;
   }
 
   _sampleStrandsFromHeadMesh() {
@@ -261,8 +336,9 @@ export class HairSimulation {
     const norm = geo.attributes.normal;
     const uv = geo.attributes.uv;
     const idx = geo.index;
+    const gender = this.head.activeProfile.gender;
+    const hasBeard = this.head.activeProfile.hasBeard;
 
-    // Collect valid hair-bearing triangles with area weights
     const triCount = idx ? idx.count / 3 : pos.count / 3;
     const validTris = [];
     let totalWeight = 0;
@@ -288,21 +364,20 @@ export class HairSimulation {
       mid.copy(vA).add(vB).add(vC).multiplyScalar(1 / 3);
       midN.copy(nA).add(nB).add(nC).normalize();
 
-      const info = classifyHeadPoint(mid.x, mid.y, mid.z, midN.x, midN.y, midN.z);
+      const info = classifyHeadPoint(mid.x, mid.y, mid.z, midN.x, midN.y, midN.z, gender, hasBeard);
       if (!info) continue;
 
       e1.subVectors(vB, vA);
       e2.subVectors(vC, vA);
       const area = crossV.crossVectors(e1, e2).length() * 0.5;
       const w = area * info.density;
-      if (w <= 1e-7) continue;
+      if (w <= 1e-8) continue;
 
       totalWeight += w;
       validTris.push({ i0, i1, i2, cumWeight: totalWeight, info });
     }
 
-    // Deterministic seeded PRNG so hairstyles are reproducible & clean
-    let seed = 421985;
+    let seed = 5192026;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 4294967296;
@@ -319,6 +394,7 @@ export class HairSimulation {
       return validTris[lo];
     };
 
+    const isFemale = gender === 'female';
     this.strands = [];
     for (let i = 0; i < this.strandCount; i++) {
       const tri = pickTri(rand());
@@ -351,23 +427,23 @@ export class HairSimulation {
         .addScaledVector(uvB, r1)
         .addScaledVector(uvC, r2);
 
-      // Re-verify exact sampled point (keeps hairline crisp!)
-      const exactInfo = classifyHeadPoint(p.x, p.y, p.z, n.x, n.y, n.z) || tri.info;
-      const flow = computeAnatomicalFlow(p, n, exactInfo.zone);
+      const exactInfo = classifyHeadPoint(p.x, p.y, p.z, n.x, n.y, n.z, gender, hasBeard) || tri.info;
+      const flow = computeAnatomicalFlow(p, n, exactInfo.zone, gender);
 
       const isBeard = exactInfo.zone === ZONES.BEARD;
-      const thickness = (isBeard ? 0.0022 : 0.0031) * (0.75 + rand() * 0.65);
+      const baseWidth = isBeard ? 0.0022 : isFemale ? 0.0044 : 0.0033;
+      const thickness = baseWidth * (0.76 + rand() * 0.56);
 
       this.strands.push({
         idx: i,
-        pos: p,                       // Raw head-mesh space
+        pos: p,
         norm: n,
         flow,
         uv: sUv,
         zone: exactInfo.zone,
         maxPhysLen: exactInfo.maxPhysicalLen * (0.86 + rand() * 0.28),
-        length: 0.78,                 // normalized 0..1
-        targetLength: 0.4,            // blueprint goal length 0..1
+        length: 0.85,
+        targetLength: 0.85,
         thickness,
         seed: rand(),
         wetness: 0.0,
@@ -378,6 +454,17 @@ export class HairSimulation {
         velZ: 0.0,
         dispX: 0.0,
         dispZ: 0.0,
+        // Stage 3: Live per-strand Dye pigment (linear RGB + strength 0..1)
+        dyeR: 0.0,
+        dyeG: 0.0,
+        dyeB: 0.0,
+        dyeStrength: 0.0,
+        // Stage 4 & Stage 1: Live per-strand Perm Curl & Wash Cleanliness
+        curlAmp: isFemale ? 0.14 : 0.06,
+        curlFreq: 2.2,
+        cleanRatio: 1.0,
+        greaseAmt: 0.0,
+        wasShampooed: false,
         isGuideContour: false,
       });
     }
@@ -434,6 +521,37 @@ export class HairSimulation {
     }
   }
 
+  _uploadStaticRootAttributes() {
+    const rp = this.aRootPos.array;
+    const rn = this.aRootNorm.array;
+    const fd = this.aFlowDir.array;
+    const pa = this.aParams.array;
+
+    for (let i = 0; i < this.strands.length; i++) {
+      const s = this.strands[i];
+      rp[i * 3 + 0] = s.pos.x;
+      rp[i * 3 + 1] = s.pos.y;
+      rp[i * 3 + 2] = s.pos.z;
+
+      rn[i * 3 + 0] = s.norm.x;
+      rn[i * 3 + 1] = s.norm.y;
+      rn[i * 3 + 2] = s.norm.z;
+
+      fd[i * 3 + 0] = s.flow.x;
+      fd[i * 3 + 1] = s.flow.y;
+      fd[i * 3 + 2] = s.flow.z;
+
+      pa[i * 4 + 1] = s.thickness;
+      pa[i * 4 + 2] = s.seed;
+    }
+
+    this.aRootPos.needsUpdate = true;
+    this.aRootNorm.needsUpdate = true;
+    this.aFlowDir.needsUpdate = true;
+    this.aParams.needsUpdate = true;
+    this._syncAllStrandBuffers();
+  }
+
   _buildInstancedHairMesh() {
     const baseGeo = createStrandBladeGeometry();
     const instGeo = new THREE.InstancedBufferGeometry();
@@ -442,50 +560,29 @@ export class HairSimulation {
     instGeo.attributes.uv = baseGeo.attributes.uv;
     instGeo.instanceCount = this.strandCount;
 
-    const rootPos = new Float32Array(this.strandCount * 3);
-    const rootNorm = new Float32Array(this.strandCount * 3);
-    const flowDir = new Float32Array(this.strandCount * 3);
-    const params = new Float32Array(this.strandCount * 4);
-    const state = new Float32Array(this.strandCount * 4);
+    this.aRootPos = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 3), 3);
+    this.aRootNorm = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 3), 3);
+    this.aFlowDir = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 3), 3);
 
-    for (let i = 0; i < this.strandCount; i++) {
-      const s = this.strands[i];
-      rootPos[i * 3 + 0] = s.pos.x;
-      rootPos[i * 3 + 1] = s.pos.y;
-      rootPos[i * 3 + 2] = s.pos.z;
-
-      rootNorm[i * 3 + 0] = s.norm.x;
-      rootNorm[i * 3 + 1] = s.norm.y;
-      rootNorm[i * 3 + 2] = s.norm.z;
-
-      flowDir[i * 3 + 0] = s.flow.x;
-      flowDir[i * 3 + 1] = s.flow.y;
-      flowDir[i * 3 + 2] = s.flow.z;
-
-      params[i * 4 + 0] = s.length * s.maxPhysLen;
-      params[i * 4 + 1] = s.thickness;
-      params[i * 4 + 2] = s.seed;
-      params[i * 4 + 3] = s.wetness;
-
-      state[i * 4 + 0] = s.combX;
-      state[i * 4 + 1] = s.combZ;
-      state[i * 4 + 2] = s.foam;
-      state[i * 4 + 3] = 0.0;
-    }
-
-    this.aRootPos = new THREE.InstancedBufferAttribute(rootPos, 3);
-    this.aRootNorm = new THREE.InstancedBufferAttribute(rootNorm, 3);
-    this.aFlowDir = new THREE.InstancedBufferAttribute(flowDir, 3);
-    this.aParams = new THREE.InstancedBufferAttribute(params, 4);
+    this.aParams = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 4), 4);
     this.aParams.setUsage(THREE.DynamicDrawUsage);
-    this.aState = new THREE.InstancedBufferAttribute(state, 4);
+
+    this.aState = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 4), 4);
     this.aState.setUsage(THREE.DynamicDrawUsage);
+
+    this.aDye = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 4), 4);
+    this.aDye.setUsage(THREE.DynamicDrawUsage);
+
+    this.aCurl = new THREE.InstancedBufferAttribute(new Float32Array(this.strandCount * 4), 4);
+    this.aCurl.setUsage(THREE.DynamicDrawUsage);
 
     instGeo.setAttribute('aRootPos', this.aRootPos);
     instGeo.setAttribute('aRootNorm', this.aRootNorm);
     instGeo.setAttribute('aFlowDir', this.aFlowDir);
     instGeo.setAttribute('aParams', this.aParams);
     instGeo.setAttribute('aState', this.aState);
+    instGeo.setAttribute('aDye', this.aDye);
+    instGeo.setAttribute('aCurl', this.aCurl);
 
     this.material = new THREE.ShaderMaterial({
       uniforms: this.hairUniforms,
@@ -496,10 +593,16 @@ export class HairSimulation {
         attribute vec3 aFlowDir;
         attribute vec4 aParams; // x=physLen, y=width, z=seed, w=wetness
         attribute vec4 aState;  // x=combX, y=combZ, z=foam, w=guideExcess
+        attribute vec4 aDye;    // rgb=linear dye pigment, w=dyeStrength (0..1)
+        attribute vec4 aCurl;   // x=curlAmp (0..1.1), y=curlFreq (1.5..6.0), z=cleanRatio, w=greaseAmt
 
-        uniform float uHeadScale;
+        uniform vec3 uHeadScaleVec;
+        uniform float uHeadYOffset;
+        uniform float uIsFemale;
         uniform float uTime;
         uniform vec3 uWindVec;
+        uniform vec3 uWindOrigin;
+        uniform float uWindRadius;
 
         varying vec2 vUv;
         varying vec3 vWorldPos;
@@ -509,7 +612,9 @@ export class HairSimulation {
         varying float vWet;
         varying float vFoam;
         varying float vGuideExcess;
-        varying float vLen;
+        varying vec4 vDye;
+        varying float vGrease;
+        varying float vCurlAmp;
 
         vec3 safeNorm(vec3 v, vec3 fb) {
           float l = length(v);
@@ -523,10 +628,11 @@ export class HairSimulation {
           vWet = aParams.w;
           vFoam = aState.z;
           vGuideExcess = aState.w;
-          vLen = physLen;
+          vDye = aDye;
+          vGrease = aCurl.w;
+          vCurlAmp = aCurl.x;
           vUv = uv;
 
-          // Zero-length shaved strands collapse cleanly inside scalp (instant cut!)
           if (physLen < 0.0018) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -535,52 +641,107 @@ export class HairSimulation {
           float t = position.y; // 0 at root -> 1 at tip
           float side = position.x;
 
-          vec3 rootLocal = aRootPos * uHeadScale;
+          // Exact root in animGroup local space (matches headMesh scale + yOffset!)
+          vec3 rootLocal = aRootPos * uHeadScaleVec + vec3(0.0, uHeadYOffset, 0.0);
           vec3 N = safeNorm(aRootNorm, vec3(0.0, 1.0, 0.0));
           vec3 F = safeNorm(aFlowDir, vec3(0.0, -1.0, 0.0));
 
-          // Organic per-strand curl & comb/spring deflection (100% NaN-safe cross products!)
-          vec3 rawRight = cross(N, F);
-          vec3 right = safeNorm(rawRight, vec3(1.0, 0.0, 0.0));
+          vec3 right = safeNorm(cross(N, F), vec3(1.0, 0.0, 0.0));
           vec3 trueF = safeNorm(cross(right, N), vec3(0.0, -1.0, 0.0));
 
-          // Comb + interactive brush/dryer bend vector
+          // Strictly localized comb direction + spring displacement
           vec3 combDir = safeNorm(trueF + right * aState.x * 1.45 + N * aState.y * 0.65, trueF);
 
-          // Natural lift near root transitioning gracefully to gravity drape + curl toward tip
-          float lift = mix(0.60, 0.24, vWet);
-          float droop = (0.38 + 0.35 * vWet) * t * t;
-          float curlFreq = 4.2 + vSeed * 4.5;
-          float curlAmp = (0.0045 + 0.006 * vSeed) * (1.0 - vWet * 0.55) * physLen * 12.0;
+          // Sleek root lift hugging the skull naturally (compact for female silk & male beard!)
+          float maleLift = physLen < 0.025 ? 0.14 : 0.42;
+          float lift = mix(uIsFemale > 0.5 ? 0.08 : maleLift, 0.04, vWet);
+          float droop = (uIsFemale > 0.5 ? 0.84 : 0.44) + 0.30 * vWet;
 
-          // Subtle ambient airflow + blow-dryer turbulence
-          float sway = sin(uTime * 2.2 + vSeed * 25.0 + rootLocal.x * 18.0) * 0.0018 * t * t;
-          vec3 windOffset = uWindVec * (t * t * physLen * 1.85);
+          // Curled hair naturally shortens slightly along the axis as it coils into 3D ringlets!
+          float coilShrink = 1.0 - aCurl.x * 0.20 * (1.0 - vWet * 0.5);
+          float effLen = physLen * coilShrink;
 
-          // Parametric curved spine from root to tip
-          vec3 spineDir = safeNorm(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop, 0.0), t), combDir);
-          vec3 offset = spineDir * (physLen * t)
-                      + right * (sin(t * curlFreq + vSeed * 6.283) * curlAmp * t + sway)
-                      + windOffset;
+          // Compute organic sleek cascading spine
+          float curveT = t * t;
+          vec3 startDir = safeNorm(N * lift + combDir * (1.0 - lift), combDir);
+          vec3 endDir = safeNorm(combDir * 0.34 + vec3(0.0, -droop, 0.0), vec3(0.0, -1.0, 0.0));
+          vec3 spineDir = safeNorm(mix(startDir, endDir, smoothstep(0.0, 0.72, t)), endDir);
 
-          vec3 localSpine = rootLocal + offset;
+          // Stage 4: True 3D Helical Perm Wave & Wool-Curl Physics!
+          float phase = t * (aCurl.y * 6.28318) + vSeed * 6.28318;
+          float curlEnv = smoothstep(0.18, 0.58, t) * (1.0 - vWet * 0.52);
+          float baseWobble = (0.0012 + 0.0016 * vSeed) * min(physLen * 6.0, 1.0);
+          float permRadius = aCurl.x * mix(0.012, 0.020, clamp(physLen * 4.5, 0.0, 1.0)) * (1.0 + (vSeed - 0.5) * 0.24);
+          float spiralR = (baseWobble + permRadius) * curlEnv;
 
-          // Compute exact curve tangent for Kajiya-Kay anisotropic specular shading!
-          float tNext = min(1.0, t + 0.08);
-          vec3 spineDir2 = safeNorm(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop * 1.15, 0.0), tNext), combDir);
-          vec3 localTan = safeNorm(spineDir2 + right * cos(t * curlFreq + vSeed * 6.283) * curlAmp * 1.2, spineDir2);
+          vec3 curlVec = right * (sin(phase) * spiralR) + N * (cos(phase) * spiralR * 0.62);
 
-          // Twist strand ribbon width partially toward view for lush volumetric fullness from every angle
+          // Spatially localized hairdryer airstream (ONLY moves hair physically inside nozzle radius!)
+          float dWind = length(rootLocal - uWindOrigin);
+          float windFalloff = smoothstep(uWindRadius, 0.0, dWind);
+          vec3 windOffset = uWindVec * (windFalloff * curveT * effLen * 2.1);
+
+          float sway = sin(uTime * 1.9 + vSeed * 25.0 + rootLocal.x * 16.0) * 0.0012 * curveT * min(1.4, physLen * 8.0);
+
+          // Analytic C-infinity Parisian salon blowout drape for female long hair:
+          // Identical x=0.0 parting axis as computeAnatomicalFlow -> 100% symmetric, ZERO cheek strands, ZERO forehead gap!
+          float fSideSgn = aRootPos.x >= 0.0 ? 1.0 : -1.0;
+          float frontMask = uIsFemale * smoothstep(-0.015, 0.055, rootLocal.z) * smoothstep(0.04, 0.11, effLen);
+          float scaleX = uHeadScaleVec.x / 0.172;
+          float targetTempleX = fSideSgn * max(abs(rootLocal.x) + 0.010 * scaleX, (0.090 + vSeed * 0.014) * scaleX);
+          float pullBackZ = -max(0.0, rootLocal.z - 0.008) * 1.12;
+
+          float arcX1 = sin(min(1.0, t * 1.40) * 1.57079);
+          float arcZ1 = smoothstep(0.06, 0.65, t);
+          float rootArch1 = sin(min(1.0, t * 2.4) * 3.14159) * 0.010 * frontMask;
+          vec3 drapeShift1 = vec3(
+            (targetTempleX - rootLocal.x) * arcX1 * frontMask * 0.94,
+            rootArch1 * 0.55,
+            pullBackZ * arcZ1 * frontMask + rootArch1
+          );
+
+          vec3 localSpine = rootLocal + spineDir * (effLen * t) + drapeShift1 + curlVec + right * sway + windOffset;
+
+          // Smooth C1 skull-surface riding ONLY on long female hair (starts at t>0.005 so hairline NEVER clips into forehead!)
+          if (uIsFemale > 0.5 && physLen > 0.075 && t > 0.005) {
+            vec3 headCtr = vec3(0.0, uHeadYOffset + 0.016, 0.006);
+            vec3 ellipR = vec3(0.085, 0.112, 0.092) * (uHeadScaleVec / 0.172);
+            vec3 rel = localSpine - headCtr;
+            vec3 nRel = rel / max(ellipR, vec3(0.01));
+            float eDist = length(nRel);
+            if (eDist < 1.028) {
+              vec3 pushDir = safeNorm(nRel, N);
+              float smoothEnv = smoothstep(0.0, 0.06, t);
+              localSpine += pushDir * ((1.028 - eDist) * ellipR * smoothEnv);
+            }
+          }
+
+          // Accurate finite-difference tangent along blowout drape + helix for silky Kajiya-Kay highlights!
+          float dtTan = 0.06;
+          float t2 = min(1.0, t + dtTan);
+          float phase2 = t2 * (aCurl.y * 6.28318) + vSeed * 6.28318;
+          vec3 spineDir2 = safeNorm(mix(startDir, endDir, smoothstep(0.0, 0.72, t2)), endDir);
+          vec3 curlVec2 = right * (sin(phase2) * spiralR) + N * (cos(phase2) * spiralR * 0.62);
+          float arcX2 = sin(min(1.0, t2 * 1.40) * 1.57079);
+          float arcZ2 = smoothstep(0.06, 0.65, t2);
+          float rootArch2 = sin(min(1.0, t2 * 2.4) * 3.14159) * 0.010 * frontMask;
+          vec3 drapeShift2 = vec3(
+            (targetTempleX - rootLocal.x) * arcX2 * frontMask * 0.94,
+            rootArch2 * 0.55,
+            pullBackZ * arcZ2 * frontMask + rootArch2
+          );
+          vec3 localSpine2 = rootLocal + spineDir2 * (effLen * t2) + drapeShift2 + curlVec2;
+          vec3 localTan = safeNorm(localSpine2 - localSpine, spineDir);
+
           vec4 worldSpine = modelMatrix * vec4(localSpine, 1.0);
           vec3 wTan = safeNorm(mat3(modelMatrix) * localTan, vec3(0.0, -1.0, 0.0));
           vec3 wNorm = safeNorm(mat3(modelMatrix) * N, vec3(0.0, 1.0, 0.0));
           vec3 viewDir = safeNorm(cameraPosition - worldSpine.xyz, vec3(0.0, 0.0, 1.0));
           vec3 altSide = safeNorm(mat3(modelMatrix) * right, vec3(1.0, 0.0, 0.0));
           vec3 ribbonSide = safeNorm(cross(wTan, viewDir), altSide);
-          ribbonSide = safeNorm(mix(ribbonSide, altSide, 0.24), altSide);
+          ribbonSide = safeNorm(mix(ribbonSide, altSide, 0.22), altSide);
 
-          // Wet hair clumps slightly narrower; thicker near base
-          float actualWidth = width * mix(1.0, 0.78, vWet) * (1.0 + vFoam * 0.45);
+          float actualWidth = width * mix(1.0, 0.78, vWet) * (1.0 + vFoam * 0.55 + aCurl.x * 0.14);
           vec3 worldPos = worldSpine.xyz + ribbonSide * (side * actualWidth);
 
           vWorldPos = worldPos;
@@ -614,7 +775,9 @@ export class HairSimulation {
         varying float vWet;
         varying float vFoam;
         varying float vGuideExcess;
-        varying float vLen;
+        varying vec4 vDye;
+        varying float vGrease;
+        varying float vCurlAmp;
 
         vec3 safeNormF(vec3 v, vec3 fb) {
           float l = length(v);
@@ -628,7 +791,7 @@ export class HairSimulation {
                + n2.z * (n.z > 0.0 ? uProbeCube[4] : uProbeCube[5]);
         }
 
-        // Scheuermann / Kajiya-Kay shifted anisotropic strand highlight (100% NaN-safe on Metal!)
+        // Scheuermann / Kajiya-Kay shifted anisotropic highlight (100% Metal NaN-safe!)
         float kajiyaSpec(vec3 T, vec3 V, vec3 L, float shift, float expPow) {
           vec3 N = safeNormF(vWorldNormal, vec3(0.0, 1.0, 0.0));
           vec3 Ts = safeNormF(T + N * shift, T);
@@ -640,73 +803,77 @@ export class HairSimulation {
         }
 
         void main() {
-          // Soft cross-strand fiber shading (cylindrical fiber depth)
           float across = abs(vUv.x - 0.5) * 2.0;
-          float cylShade = sqrt(max(0.15, 1.0 - across * across * 0.75));
+          float cylShade = sqrt(max(0.24, 1.0 - across * across * 0.65));
 
-          // Root-to-tip two-tone melanin color + per-strand seed luminance variance
-          float tipT = smoothstep(0.08, 0.88, vUv.y);
-          vec3 baseCol = mix(uRootColor, uTipColor, tipT);
-          float seedMul = 1.0 + (vSeed - 0.5) * uSeedVar * 1.45;
-          baseCol *= max(0.2, seedMul);
+          // Rich sunlit salon root-to-tip melanin gradient + individual fiber variation
+          float tipT = smoothstep(0.06, 0.84, vUv.y);
+          vec3 natCol = mix(uRootColor * 1.15, uTipColor * 1.25, tipT);
+          float seedMul = 1.0 + (vSeed - 0.5) * uSeedVar * 1.5;
+          natCol *= max(0.28, seedMul);
 
-          // Wet hair deepens melanin saturation & boosts specular sheen!
-          baseCol *= mix(1.0, 0.58, vWet);
+          // Stage 3: Live Per-Strand Luxury Hair Dye Blending!
+          float dyeAmt = clamp(vDye.w, 0.0, 1.0);
+          vec3 dyeRoot = vDye.rgb * 0.46;
+          vec3 dyeTip = vDye.rgb * (1.12 + (vSeed - 0.5) * 0.28);
+          vec3 dyedCol = mix(dyeRoot, dyeTip, smoothstep(0.05, 0.80, vUv.y));
+          vec3 baseCol = mix(natCol, dyedCol, dyeAmt);
 
-          // Shaving foam coats strands in plush cream!
-          baseCol = mix(baseCol, vec3(0.95, 0.94, 0.90), smoothstep(0.08, 0.55, vFoam));
+          // Subtle unwashed sheen dulling (never muddy dark!) & wet glistening richness
+          baseCol *= mix(1.0, 0.90, vGrease * 0.6);
+          baseCol *= mix(1.0, 0.68, vWet);
 
-          // Hair-to-hair self-occlusion darkening at roots for deep natural volume!
-          float rootAO = mix(0.28, 1.0, smoothstep(0.0, 0.55, vUv.y)) * cylShade;
+          // Iridescent salon shampoo lather / shaving foam coating!
+          float foamMask = smoothstep(0.08, 0.52, vFoam);
+          vec3 bubbleTint = vec3(0.95, 0.96, 0.99) + 0.04 * sin(vec3(0.0, 2.1, 4.2) + vUv.y * 18.0 + vSeed * 12.0);
+          baseCol = mix(baseCol, bubbleTint, foamMask);
+
+          float rootAO = mix(0.46, 1.0, smoothstep(0.0, 0.42, vUv.y)) * cylShade;
 
           vec3 T = safeNormF(vWorldTangent, vec3(0.0, -1.0, 0.0));
           vec3 N = safeNormF(vWorldNormal, vec3(0.0, 1.0, 0.0));
           vec3 V = safeNormF(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
           vec3 L = safeNormF(uSunDir, vec3(-0.7, 0.5, 0.5));
 
-          // Wrapped Kajiya-Kay diffuse — CRITICAL FIX: dTL * dTL instead of pow(dTL, 2.0)!
-          // In Metal/GLSL, pow(negative, 2.0) returns NaN and explodes UnrealBloomPass!
+          // Wrapped Kajiya-Kay diffuse (strictly dTL * dTL, ZERO pow(neg, 2.0)!)
           float dTL = clamp(dot(T, L), -1.0, 1.0);
           float sinTL = sqrt(max(0.0, 1.0 - dTL * dTL));
-          float diffSun = mix(max(0.0, dot(N, L)), sinTL * 0.75, 0.55);
+          float diffSun = mix(max(0.0, dot(N, L)), sinTL * 0.84, 0.58);
 
-          // Dual-shifted Marschner/Scheuermann specular lobes (physically energy-conserving!)
-          float shiftNoise = (vSeed - 0.5) * 0.18;
-          float specPow1 = mix(64.0, 128.0, vWet);
-          float specPow2 = mix(22.0, 48.0, vWet);
+          float shiftNoise = (vSeed - 0.5) * 0.16;
+          float specPow1 = mix(54.0, 118.0, vWet) * mix(1.0, 0.78, vGrease);
+          float specPow2 = mix(18.0, 42.0, vWet);
           float spec1 = kajiyaSpec(T, V, L, -0.07 + shiftNoise, specPow1);
           float spec2 = kajiyaSpec(T, V, L,  0.12 + shiftNoise, specPow2);
 
-          // Dynamic Inspection Lamp contribution
           vec3 toLamp = uDynLampPos - vWorldPos;
           float dL = length(toLamp);
           vec3 lDir = toLamp / max(dL, 0.001);
-          float attenL = 1.0 / (dL * dL + 0.95);
-          float diffLamp = (dot(N, lDir) * 0.5 + 0.5) * attenL * 0.55;
+          float attenL = 1.0 / (dL * dL + 0.88);
+          float diffLamp = (dot(N, lDir) * 0.5 + 0.5) * attenL * 0.68;
           float specLamp = kajiyaSpec(T, V, lDir, -0.06 + shiftNoise, specPow1 * 0.7) * attenL;
 
-          // C++ Path-Traced 3D Ambient Cube Room GI (toggles cleanly with G key!)
           vec3 giIrr = max(evalHairProbeCube(N), vec3(0.0));
 
-          // Subtle golden-hour rim translucency (100% NaN-safe clamped pow bases!)
-          float backScatter = pow(max(0.0001, dot(V, -L)), 4.0) * pow(max(0.0001, vUv.y), 1.8) * (1.0 - vFoam);
+          float backScatter = pow(max(0.0001, dot(V, -L)), 3.6) * pow(max(0.0001, vUv.y), 1.5) * (1.0 - foamMask);
           float ndv = clamp(dot(N, V), 0.0, 1.0);
-          float fresnelRim = pow(max(0.0001, 1.0 - ndv), 3.8) * (0.2 + 0.8 * vUv.y);
+          float fresnelRim = pow(max(0.0001, 1.0 - ndv), 3.2) * (0.24 + 0.76 * vUv.y);
 
-          // Dark hair naturally has restrained dielectric specular; wet hair boosts sheen
+          // Luminous salon silk sheen & vibrant dyed highlight tint!
+          vec3 activeSpecTint = mix(uSpecTint, min(vec3(1.0), vDye.rgb * 1.45 + vec3(0.24)), dyeAmt * 0.85);
           float hairAlbedLum = dot(baseCol, vec3(0.3, 0.59, 0.11));
-          float gloss = mix(0.24, 0.78, vWet) * (1.0 - vFoam * 0.9);
-          vec3 coloredSpec = mix(uSpecTint, vec3(1.0, 0.94, 0.86), 0.35);
+          float gloss = mix(0.52, 0.94, vWet) * mix(1.0, 0.62, vGrease) * (1.0 - foamMask * 0.85);
+          vec3 coloredSpec = mix(activeSpecTint, vec3(1.0, 0.96, 0.90), 0.36);
 
-          vec3 col = baseCol * (giIrr * 0.58 + uSunColor * diffSun * 0.52 + uDynLampColor * diffLamp) * rootAO;
-          col += uSunColor * (coloredSpec * spec1 * 0.16 + uSpecTint * spec2 * 0.24) * gloss * (0.35 + 0.65 * vUv.y) * rootAO;
-          col += uDynLampColor * coloredSpec * specLamp * gloss * 0.11 * rootAO;
-          col += uSunColor * (uSpecTint * 0.35 + baseCol * 0.65) * (backScatter * 0.22 + fresnelRim * 0.08 * (0.35 + hairAlbedLum));
+          vec3 col = baseCol * (giIrr * 0.82 + uSunColor * diffSun * 0.72 + uDynLampColor * diffLamp) * rootAO;
+          col += uSunColor * (coloredSpec * spec1 * 0.34 + activeSpecTint * spec2 * 0.44) * gloss * (0.35 + 0.65 * vUv.y) * rootAO;
+          col += uDynLampColor * coloredSpec * specLamp * gloss * 0.22 * rootAO;
+          col += uSunColor * (activeSpecTint * 0.42 + baseCol * 0.58) * (backScatter * 0.30 + fresnelRim * 0.15 * (0.38 + hairAlbedLum));
 
-          // Subtle diegetic Barber Chalk Guide highlight ONLY on tips exceeding target blueprint length!
-          if (uGuideVisible > 0.5 && vGuideExcess > 0.08 && vUv.y > 0.52) {
-            float pulse = smoothstep(0.08, 0.38, vGuideExcess) * smoothstep(0.52, 0.98, vUv.y);
-            col = mix(col, vec3(1.05, 0.78, 0.32), pulse * 0.48);
+          // Diegetic Barber Chalk Guide highlight on tips exceeding cut blueprint
+          if (uGuideVisible > 0.5 && vGuideExcess > 0.08 && vUv.y > 0.54) {
+            float pulse = smoothstep(0.08, 0.36, vGuideExcess) * smoothstep(0.54, 0.98, vUv.y);
+            col = mix(col, vec3(1.05, 0.80, 0.34), pulse * 0.48);
           }
 
           gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(8.0)), 1.0);
@@ -721,18 +888,17 @@ export class HairSimulation {
   }
 
   _buildCutHairClippings() {
-    // Tiny curved 3D hair tuft clipping geometry
-    const geo = new THREE.PlaneGeometry(0.0045, 0.024, 1, 2);
+    const geo = new THREE.PlaneGeometry(0.005, 0.028, 1, 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
-      pos.setZ(i, Math.abs(y) * 0.22); // subtle natural curl
+      pos.setZ(i, Math.abs(y) * 0.22);
     }
     geo.computeVertexNormals();
 
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x3b2618,
-      roughness: 0.65,
+      color: 0xffffff,
+      roughness: 0.62,
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
@@ -741,6 +907,7 @@ export class HairSimulation {
     this.clipMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.clipMesh.frustumCulled = false;
 
+    const initColor = new THREE.Color('#563824');
     for (let i = 0; i < this.maxClippings; i++) {
       this.clipData.push({
         active: false,
@@ -755,35 +922,38 @@ export class HairSimulation {
       this.dummyObj.scale.setScalar(0.0001);
       this.dummyObj.updateMatrix();
       this.clipMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.clipMesh.setColorAt(i, initColor);
     }
     this.clipMesh.instanceMatrix.needsUpdate = true;
+    if (this.clipMesh.instanceColor) this.clipMesh.instanceColor.needsUpdate = true;
     this.worldRoot.add(this.clipMesh);
   }
 
-  _buildMistParticles() {
+  _buildFxParticles() {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.mistPos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.mistColor, 3));
-    for (let i = 0; i < this.maxMist; i++) {
-      this.mistPos[i * 3 + 1] = -10;
-      this.mistLife[i] = 0;
+    geo.setAttribute('position', new THREE.BufferAttribute(this.fxPos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.fxColor, 3));
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.fxPos[i * 3 + 1] = -10;
+      this.fxLife[i] = 0;
     }
 
-    // Soft circular bokeh droplet sprite so mist & foam bubbles are organic round spheres!
+    // Soft glowing circular bubble / droplet / steam wisp sprite
     const c = document.createElement('canvas');
     c.width = 64;
     c.height = 64;
     const ctx = c.getContext('2d');
-    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(255,255,255,1.0)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,0.75)');
-    grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.55, 'rgba(245,250,255,0.65)');
+    grad.addColorStop(0.82, 'rgba(255,255,255,0.28)');
+    grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
     const spriteTex = new THREE.CanvasTexture(c);
 
     const mat = new THREE.PointsMaterial({
-      size: 0.022,
+      size: 0.028,
       map: spriteTex,
       vertexColors: true,
       transparent: true,
@@ -791,9 +961,9 @@ export class HairSimulation {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    this.mistPoints = new THREE.Points(geo, mat);
-    this.mistPoints.frustumCulled = false;
-    this.worldRoot.add(this.mistPoints);
+    this.fxPoints = new THREE.Points(geo, mat);
+    this.fxPoints.frustumCulled = false;
+    this.worldRoot.add(this.fxPoints);
   }
 
   setPalette(paletteKey) {
@@ -804,23 +974,48 @@ export class HairSimulation {
     this.hairUniforms.uSpecTint.value.set(p.specTint).convertSRGBToLinear();
     this.hairUniforms.uSeedVar.value = p.seedVar;
     this.hairUniforms.uRoughness.value = p.roughness;
-    if (this.clipMat) {
-      this.clipMat.color.set(p.tipColor);
+  }
+
+  setActiveDyeHex(hex) {
+    this.activeDyeHex = hex;
+    if (hex) {
+      this.activeDyeLinear.set(hex).convertSRGBToLinear();
+    }
+  }
+
+  clearFxParticles() {
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.fxLife[i] = 0;
+      this.fxPos[i * 3 + 1] = -10;
+    }
+    if (this.fxPoints) {
+      this.fxPoints.geometry.attributes.position.needsUpdate = true;
     }
   }
 
   /**
-   * Resets all 16,500 strands to a fresh client's overgrown starting hair + target blueprint!
+   * Resets all strands for the newly loaded Female or Male client (re-sampling mesh if model changed!).
    */
   applyClientStyle(clientConfig) {
+    this.activeClient = clientConfig;
+    if (this.builtModelId !== this.head.activeModelId) {
+      this.rebuildForCurrentHead();
+    } else {
+      this._syncHeadTransformUniforms();
+    }
+
     this.undoStack = [];
     this.clearClippings();
+    this.clearFxParticles();
     this.head.clearOverlay();
     this.setPalette(clientConfig.hairPalette);
     this.head.setSkinTone(clientConfig.skinTone);
 
     const startFn = clientConfig.startLengthFn;
     const targetFn = clientConfig.targetLengthFn;
+    const needsWash = Boolean(clientConfig.goals && clientConfig.goals.wash);
+    const startCurlAmp = clientConfig.startCurlAmp ?? (this.head.activeProfile.gender === 'female' ? 0.14 : 0.05);
+    const startCurlFreq = clientConfig.startCurlFreq ?? 2.2;
 
     for (let i = 0; i < this.strands.length; i++) {
       const s = this.strands[i];
@@ -834,8 +1029,15 @@ export class HairSimulation {
       s.dispZ = 0;
       s.velX = 0;
       s.velZ = 0;
-
-      // Mark barber-chalk contour points where target length changes rapidly (e.g., fade & mohawk lines!)
+      s.dyeR = 0;
+      s.dyeG = 0;
+      s.dyeB = 0;
+      s.dyeStrength = 0;
+      s.curlAmp = startCurlAmp;
+      s.curlFreq = startCurlFreq;
+      s.greaseAmt = needsWash ? 0.62 : 0.0;
+      s.cleanRatio = needsWash ? 0.0 : 1.0;
+      s.wasShampooed = !needsWash;
       s.isGuideContour = Boolean(clientConfig.contourFn && clientConfig.contourFn(s));
     }
 
@@ -843,13 +1045,67 @@ export class HairSimulation {
     this._syncAllStrandBuffers();
   }
 
+  /**
+   * 1-tap salon preset for quick Full-Head Dye or Parisian Ombré / Balayage!
+   */
+  applyDyePreset(hex, mode = 'full') {
+    this.pushUndoSnapshot();
+    const isClear = !hex;
+    const col = isClear ? null : new THREE.Color(hex).convertSRGBToLinear();
+
+    for (let i = 0; i < this.strands.length; i++) {
+      const s = this.strands[i];
+      if (s.zone === ZONES.BEARD) continue;
+      if (isClear) {
+        s.dyeStrength = 0;
+      } else if (mode === 'full') {
+        s.dyeR = col.r;
+        s.dyeG = col.g;
+        s.dyeB = col.b;
+        s.dyeStrength = 0.96;
+      } else if (mode === 'ombre') {
+        // Parisian Balayage: ribbon highlights on lower sides, back & sunlit crown strands!
+        const ribbon = Math.sin(s.pos.x * 28.0 + s.pos.z * 22.0) * 0.5 + 0.5;
+        const lowerBias = THREE.MathUtils.clamp((0.72 - s.pos.y) * 1.4, 0.25, 1.0);
+        const amt = THREE.MathUtils.clamp(ribbon * 0.65 + lowerBias * 0.55, 0, 0.96);
+        if (amt > 0.35) {
+          s.dyeR = col.r;
+          s.dyeG = col.g;
+          s.dyeB = col.b;
+          s.dyeStrength = amt;
+        }
+      }
+    }
+    this._syncAllStrandBuffers();
+  }
+
+  /**
+   * Quick length preset for Free Studio (long / medium / short)
+   */
+  setStudioLengthPreset(preset = 'long') {
+    this.pushUndoSnapshot();
+    const map = { long: 0.96, medium: 0.62, short: 0.26 };
+    const val = map[preset] ?? 0.96;
+    for (let i = 0; i < this.strands.length; i++) {
+      const s = this.strands[i];
+      s.length = s.zone === ZONES.BEARD ? (preset === 'long' ? 0.65 : 0.0) : val;
+      s.foam = 0;
+      s.wetness = 0;
+    }
+    this.head.clearOverlay();
+    this._syncAllStrandBuffers();
+  }
+
   regrowAll() {
     this.pushUndoSnapshot();
     for (let i = 0; i < this.strands.length; i++) {
       const s = this.strands[i];
-      s.length = Math.min(1.0, Math.max(s.length, 0.88));
+      s.length = Math.min(1.0, Math.max(s.length, 0.92));
       s.wetness = 0;
       s.foam = 0;
+      s.curlAmp = this.head.activeProfile.gender === 'female' ? 0.14 : 0.05;
+      s.curlFreq = 2.2;
+      s.dyeStrength = 0;
     }
     this.head.clearOverlay();
     this.head.paintChalkGuideFromStrands(this.strands);
@@ -869,17 +1125,43 @@ export class HairSimulation {
   }
 
   pushUndoSnapshot() {
-    const snap = new Float32Array(this.strands.length);
-    for (let i = 0; i < this.strands.length; i++) snap[i] = this.strands[i].length;
+    const N = this.strands.length;
+    const snap = {
+      len: new Float32Array(N),
+      dyeR: new Float32Array(N),
+      dyeG: new Float32Array(N),
+      dyeB: new Float32Array(N),
+      dyeS: new Float32Array(N),
+      cAmp: new Float32Array(N),
+      cFreq: new Float32Array(N),
+    };
+    for (let i = 0; i < N; i++) {
+      const s = this.strands[i];
+      snap.len[i] = s.length;
+      snap.dyeR[i] = s.dyeR;
+      snap.dyeG[i] = s.dyeG;
+      snap.dyeB[i] = s.dyeB;
+      snap.dyeS[i] = s.dyeStrength;
+      snap.cAmp[i] = s.curlAmp;
+      snap.cFreq[i] = s.curlFreq;
+    }
     this.undoStack.push(snap);
-    if (this.undoStack.length > 20) this.undoStack.shift();
+    if (this.undoStack.length > 16) this.undoStack.shift();
   }
 
   undo() {
     if (!this.undoStack.length) return false;
     const snap = this.undoStack.pop();
+    if (snap.len.length !== this.strands.length) return false;
     for (let i = 0; i < this.strands.length; i++) {
-      this.strands[i].length = snap[i];
+      const s = this.strands[i];
+      s.length = snap.len[i];
+      s.dyeR = snap.dyeR[i];
+      s.dyeG = snap.dyeG[i];
+      s.dyeB = snap.dyeB[i];
+      s.dyeStrength = snap.dyeS[i];
+      s.curlAmp = snap.cAmp[i];
+      s.curlFreq = snap.cFreq[i];
     }
     this._syncAllStrandBuffers();
     return true;
@@ -888,63 +1170,142 @@ export class HairSimulation {
   _syncAllStrandBuffers() {
     const pArr = this.aParams.array;
     const sArr = this.aState.array;
+    const dArr = this.aDye.array;
+    const cArr = this.aCurl.array;
+
     for (let i = 0; i < this.strands.length; i++) {
       const s = this.strands[i];
       pArr[i * 4 + 0] = s.length * s.maxPhysLen;
       pArr[i * 4 + 3] = s.wetness;
+
       sArr[i * 4 + 0] = s.combX + s.dispX;
       sArr[i * 4 + 1] = s.combZ + s.dispZ;
       sArr[i * 4 + 2] = s.foam;
       sArr[i * 4 + 3] = Math.max(0, s.length - s.targetLength);
+
+      dArr[i * 4 + 0] = s.dyeR;
+      dArr[i * 4 + 1] = s.dyeG;
+      dArr[i * 4 + 2] = s.dyeB;
+      dArr[i * 4 + 3] = s.dyeStrength;
+
+      cArr[i * 4 + 0] = s.curlAmp;
+      cArr[i * 4 + 1] = s.curlFreq;
+      cArr[i * 4 + 2] = s.cleanRatio;
+      cArr[i * 4 + 3] = s.greaseAmt;
     }
+
     this.aParams.needsUpdate = true;
     this.aState.needsUpdate = true;
+    this.aDye.needsUpdate = true;
+    this.aCurl.needsUpdate = true;
   }
 
-  _spawnClipping(worldPos, worldNormal, cutAmount) {
-    const c = this.clipData[this.clipCursor];
+  _spawnClipping(worldPos, worldNormal, cutAmount, strand) {
+    const idx = this.clipCursor;
+    const c = this.clipData[idx];
     this.clipCursor = (this.clipCursor + 1) % this.maxClippings;
     c.active = true;
     c.settled = false;
     c.pos.copy(worldPos).addScaledVector(worldNormal, 0.008);
-    // Burst outward & slightly upward off vibrating clipper teeth!
-    c.vel.copy(worldNormal).multiplyScalar(0.32 + Math.random() * 0.45);
-    c.vel.x += (Math.random() - 0.5) * 0.35;
-    c.vel.y += 0.14 + Math.random() * 0.25;
-    c.vel.z += (Math.random() - 0.5) * 0.35;
+    c.vel.copy(worldNormal).multiplyScalar(0.28 + Math.random() * 0.42);
+    c.vel.x += (Math.random() - 0.5) * 0.34;
+    c.vel.y += 0.14 + Math.random() * 0.24;
+    c.vel.z += (Math.random() - 0.5) * 0.34;
     c.rot.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
     c.angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
-    c.scale = THREE.MathUtils.clamp(0.45 + cutAmount * 2.2, 0.4, 1.8);
+    c.scale = THREE.MathUtils.clamp(0.45 + cutAmount * 2.2, 0.4, 1.85);
+
+    // Falling clippings inherit each cut strand's live dyed color!
+    const baseLinear = this.hairUniforms.uTipColor.value;
+    if (strand && strand.dyeStrength > 0.05) {
+      const k = strand.dyeStrength;
+      this.tmpColor.setRGB(
+        baseLinear.r * (1 - k) + strand.dyeR * k,
+        baseLinear.g * (1 - k) + strand.dyeG * k,
+        baseLinear.b * (1 - k) + strand.dyeB * k
+      );
+    } else {
+      this.tmpColor.copy(baseLinear);
+    }
+    this.clipMesh.setColorAt(idx, this.tmpColor);
+    if (this.clipMesh.instanceColor) this.clipMesh.instanceColor.needsUpdate = true;
   }
 
-  spawnMistBurst(worldPos, worldNormal, isFoam = false, count = 12) {
+  /**
+   * Spawns rich 3D visual effects: 'bubble' (shampoo suds), 'shower' (water streams),
+   * 'steam' (hot curling/flat iron wisps), 'mist' (water mister), 'dye' (tinted pigment shimmer)!
+   */
+  spawnFx(type, worldPos, worldNormal, count = 8, tintColor = null) {
     for (let k = 0; k < count; k++) {
-      const i = this.mistCursor;
-      this.mistCursor = (this.mistCursor + 1) % this.maxMist;
-      this.mistPos[i * 3 + 0] = worldPos.x + (Math.random() - 0.5) * 0.03;
-      this.mistPos[i * 3 + 1] = worldPos.y + (Math.random() - 0.5) * 0.03;
-      this.mistPos[i * 3 + 2] = worldPos.z + (Math.random() - 0.5) * 0.03;
-      const spd = isFoam ? 0.12 : 0.48;
-      this.mistVel[i * 3 + 0] = worldNormal.x * spd + (Math.random() - 0.5) * 0.28;
-      this.mistVel[i * 3 + 1] = worldNormal.y * spd + (Math.random() - 0.5) * 0.22 + 0.08;
-      this.mistVel[i * 3 + 2] = worldNormal.z * spd + (Math.random() - 0.5) * 0.28;
-      this.mistLife[i] = isFoam ? 0.35 + Math.random() * 0.25 : 0.45 + Math.random() * 0.4;
-      if (isFoam) {
-        this.mistColor[i * 3 + 0] = 0.96;
-        this.mistColor[i * 3 + 1] = 0.95;
-        this.mistColor[i * 3 + 2] = 0.92;
+      const i = this.fxCursor;
+      this.fxCursor = (this.fxCursor + 1) % this.maxParticles;
+
+      this.fxPos[i * 3 + 0] = worldPos.x + (Math.random() - 0.5) * 0.04;
+      this.fxPos[i * 3 + 1] = worldPos.y + (Math.random() - 0.5) * 0.04;
+      this.fxPos[i * 3 + 2] = worldPos.z + (Math.random() - 0.5) * 0.04;
+
+      if (type === 'bubble') {
+        // Rising iridescent soap bubbles!
+        this.fxVel[i * 3 + 0] = worldNormal.x * 0.08 + (Math.random() - 0.5) * 0.16;
+        this.fxVel[i * 3 + 1] = 0.14 + Math.random() * 0.18;
+        this.fxVel[i * 3 + 2] = worldNormal.z * 0.08 + (Math.random() - 0.5) * 0.16;
+        this.fxGrav[i] = -0.18; // Floats upward!
+        this.fxLife[i] = 0.55 + Math.random() * 0.55;
+        const irid = Math.random();
+        this.fxColor[i * 3 + 0] = irid < 0.33 ? 1.0 : 0.86;
+        this.fxColor[i * 3 + 1] = irid < 0.66 ? 0.96 : 0.90;
+        this.fxColor[i * 3 + 2] = 1.0;
+      } else if (type === 'shower') {
+        // Sparkling cascading shower rinse stream!
+        this.fxPos[i * 3 + 0] += worldNormal.x * 0.055;
+        this.fxPos[i * 3 + 1] += worldNormal.y * 0.055;
+        this.fxPos[i * 3 + 2] += worldNormal.z * 0.055;
+        this.fxVel[i * 3 + 0] = -worldNormal.x * 0.42 + (Math.random() - 0.5) * 0.22;
+        this.fxVel[i * 3 + 1] = -worldNormal.y * 0.38 - 0.18 + (Math.random() - 0.5) * 0.15;
+        this.fxVel[i * 3 + 2] = -worldNormal.z * 0.42 + (Math.random() - 0.5) * 0.22;
+        this.fxGrav[i] = 2.6; // Real water droplet gravity!
+        this.fxLife[i] = 0.26 + Math.random() * 0.26;
+        this.fxColor[i * 3 + 0] = 0.78;
+        this.fxColor[i * 3 + 1] = 0.92;
+        this.fxColor[i * 3 + 2] = 1.0;
+      } else if (type === 'steam') {
+        // Soft thermal ceramic curling / flat-iron steam wisps!
+        this.fxVel[i * 3 + 0] = worldNormal.x * 0.06 + (Math.random() - 0.5) * 0.10;
+        this.fxVel[i * 3 + 1] = 0.22 + Math.random() * 0.20;
+        this.fxVel[i * 3 + 2] = worldNormal.z * 0.06 + (Math.random() - 0.5) * 0.10;
+        this.fxGrav[i] = -0.26;
+        this.fxLife[i] = 0.48 + Math.random() * 0.42;
+        this.fxColor[i * 3 + 0] = 0.96;
+        this.fxColor[i * 3 + 1] = 0.94;
+        this.fxColor[i * 3 + 2] = 0.90;
+      } else if (type === 'dye' && tintColor) {
+        this.fxVel[i * 3 + 0] = worldNormal.x * 0.12 + (Math.random() - 0.5) * 0.18;
+        this.fxVel[i * 3 + 1] = 0.06 + Math.random() * 0.12;
+        this.fxVel[i * 3 + 2] = worldNormal.z * 0.12 + (Math.random() - 0.5) * 0.18;
+        this.fxGrav[i] = 0.35;
+        this.fxLife[i] = 0.32 + Math.random() * 0.25;
+        this.fxColor[i * 3 + 0] = Math.min(1, tintColor.r * 1.4 + 0.25);
+        this.fxColor[i * 3 + 1] = Math.min(1, tintColor.g * 1.4 + 0.25);
+        this.fxColor[i * 3 + 2] = Math.min(1, tintColor.b * 1.4 + 0.25);
       } else {
-        // Golden sunlit water sparkle!
-        this.mistColor[i * 3 + 0] = 1.0;
-        this.mistColor[i * 3 + 1] = 0.92;
-        this.mistColor[i * 3 + 2] = 0.78;
+        // Golden sunlit water mist / lather flecks
+        const spd = 0.42;
+        this.fxVel[i * 3 + 0] = worldNormal.x * spd + (Math.random() - 0.5) * 0.26;
+        this.fxVel[i * 3 + 1] = worldNormal.y * spd + (Math.random() - 0.5) * 0.20 + 0.06;
+        this.fxVel[i * 3 + 2] = worldNormal.z * spd + (Math.random() - 0.5) * 0.26;
+        this.fxGrav[i] = 0.85;
+        this.fxLife[i] = 0.38 + Math.random() * 0.35;
+        this.fxColor[i * 3 + 0] = 1.0;
+        this.fxColor[i * 3 + 1] = 0.93;
+        this.fxColor[i * 3 + 2] = 0.80;
       }
     }
   }
 
   /**
-   * Core tactile interaction API called every frame while the player applies a barber tool!
-   * Returns { hairsCut, totalCutLen, clearedFoam, dryRazorWarning } for procedural ASMR audio & haptics!
+   * Core 4-Stage Tactile Salon Stroke Engine!
+   * Handles Wash (shampoo/shower/dryer), Cut (clipper/shears/razor/lather/spray),
+   * Dye (dye_brush), and Perm (curler_wave/curler_tight/straightener/comb)!
    */
   applyToolStroke({
     toolId,
@@ -956,28 +1317,106 @@ export class HairSimulation {
     dt,
     isClickPulse,
   }) {
-    // Convert hit point into raw unscaled LeePerrySmith space
-    const localInAnim = this.head.animGroup.worldToLocal(worldPoint.clone());
-    const rawPos = localInAnim.divideScalar(this.head.skinScale);
+    // Convert hit point into exact raw CC0 mesh coordinates (automatically handles yOffset + sculptScale!)
+    const rawPos = this.head.headMesh.worldToLocal(worldPoint.clone());
 
     const pArr = this.aParams.array;
     const sArr = this.aState.array;
+    const dArr = this.aDye.array;
+    const cArr = this.aCurl.array;
 
     let hairsCut = 0;
     let totalCutLen = 0;
     let clearedFoam = 0;
+    let strandsAffected = 0;
     let dryRazorWarning = false;
-    let anyDirty = false;
+    let anyParamsDirty = false;
+    let anyStateDirty = false;
+    let anyDyeDirty = false;
+    let anyCurlDirty = false;
 
     const headMatWorld = this.head.headMesh.matrixWorld;
     const tmpWorld = new THREE.Vector3();
 
-    if (toolId === 'clipper') {
-      const radiusRaw = 0.44;
+    // =========================================================================
+    // STAGE 1: WASH & CARE (洗护) — Shampoo, Chrome Shower Rinse, Ionic Dryer
+    // =========================================================================
+    if (toolId === 'shampoo') {
+      const radiusRaw = 0.30;
+      if (uv) {
+        this.head.paintUV(uv, 0.055, 0, 1.0, Math.min(1.0, dt * 8.5));
+      }
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
         const edge = 1.0 - dist / radiusRaw;
-        // Soft natural taper at clipper blade edges so fades blend like butter!
-        const target = Math.min(s.length, guardMaxLen + (1.0 - edge) * 0.08);
+        s.foam = Math.min(1.0, s.foam + dt * 5.2 * edge);
+        s.greaseAmt = Math.max(0.0, s.greaseAmt - dt * 2.8 * edge);
+        if (s.foam > 0.35) s.wasShampooed = true;
+        sArr[s.idx * 4 + 2] = s.foam;
+        cArr[s.idx * 4 + 3] = s.greaseAmt;
+        strandsAffected++;
+        anyStateDirty = true;
+        anyCurlDirty = true;
+      });
+      if (Math.random() < dt * 28) this.spawnFx('bubble', worldPoint, worldNormal, 6);
+    } else if (toolId === 'shower') {
+      const radiusRaw = 0.36;
+      if (uv) {
+        this.head.paintUV(uv, 0.075, 0, 0.0, Math.min(1.0, dt * 11.0));
+        this.head.paintUV(uv, 0.075, 2, 0.0, Math.min(1.0, dt * 8.0));
+      }
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        const edge = 1.0 - dist / radiusRaw;
+        if (s.foam > 0.01) {
+          clearedFoam += s.foam * dt * 4.0;
+          s.foam = Math.max(0.0, s.foam - dt * 6.5 * edge);
+          s.wasShampooed = true;
+        }
+        s.wetness = Math.min(1.0, s.wetness + dt * 4.2 * edge);
+        s.greaseAmt = Math.max(0.0, s.greaseAmt - dt * 3.5 * edge);
+        if (s.foam < 0.12 && (s.wasShampooed || s.greaseAmt < 0.15)) {
+          s.cleanRatio = Math.min(1.0, s.cleanRatio + dt * 4.8 * edge);
+        }
+        pArr[s.idx * 4 + 3] = s.wetness;
+        sArr[s.idx * 4 + 2] = s.foam;
+        cArr[s.idx * 4 + 2] = s.cleanRatio;
+        cArr[s.idx * 4 + 3] = s.greaseAmt;
+        strandsAffected++;
+        anyParamsDirty = true;
+        anyStateDirty = true;
+        anyCurlDirty = true;
+      });
+      if (Math.random() < dt * 44) this.spawnFx('shower', worldPoint, worldNormal, 10);
+    } else if (toolId === 'dryer') {
+      // Spatially localized warm ionic hairdryer: ONLY blows & dries hair in nozzle airstream!
+      const radiusRaw = 0.34;
+      const localInAnim = this.head.animGroup.worldToLocal(worldPoint.clone());
+      this.hairUniforms.uWindOrigin.value.copy(localInAnim);
+      this.hairUniforms.uWindRadius.value = 0.14;
+      const invMat = new THREE.Matrix3().getNormalMatrix(this.head.animGroup.matrixWorld).invert();
+      const localBlow = strokeWorldDir.clone().applyMatrix3(invMat).normalize();
+      this.hairUniforms.uWindVec.value.lerp(localBlow.multiplyScalar(0.55), 0.32);
+
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        const edge = 1.0 - dist / radiusRaw;
+        s.wetness = Math.max(0.0, s.wetness - dt * 3.2 * edge);
+        s.combZ = THREE.MathUtils.clamp(s.combZ + dt * 0.45 * edge, -0.5, 0.75);
+        pArr[s.idx * 4 + 3] = s.wetness;
+        sArr[s.idx * 4 + 1] = s.combZ + s.dispZ;
+        strandsAffected++;
+        anyParamsDirty = true;
+        anyStateDirty = true;
+      });
+      if (uv) this.head.paintUV(uv, 0.045, 0, 0.0, Math.min(1.0, dt * 3.0));
+    }
+
+    // =========================================================================
+    // STAGE 2: PRECISION CUT & SHAVE (精剪) — Clipper, Shears, Razor, Lather, Spray
+    // =========================================================================
+    else if (toolId === 'clipper') {
+      const radiusRaw = 0.20;
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        const edge = 1.0 - dist / radiusRaw;
+        const target = Math.min(s.length, guardMaxLen + (1.0 - edge) * 0.07);
         if (s.length > target + 0.004) {
           const cutRate = Math.min(1.0, dt * 16.0 * (0.45 + 0.55 * edge));
           const prev = s.length;
@@ -986,12 +1425,12 @@ export class HairSimulation {
           if (delta > 0.001) {
             hairsCut++;
             totalCutLen += delta;
-            anyDirty = true;
-            // Push strand slightly in stroke direction
-            s.velX += (Math.random() - 0.5) * 1.6;
+            anyParamsDirty = true;
+            anyStateDirty = true;
+            s.velX += (Math.random() - 0.5) * 1.4;
             if (Math.random() < Math.min(0.28, delta * 3.8)) {
               tmpWorld.copy(s.pos).applyMatrix4(headMatWorld);
-              this._spawnClipping(tmpWorld, worldNormal, delta);
+              this._spawnClipping(tmpWorld, worldNormal, delta, s);
             }
           }
         }
@@ -999,29 +1438,27 @@ export class HairSimulation {
         sArr[s.idx * 4 + 3] = Math.max(0, s.length - s.targetLength);
       });
 
-      // Paint subtle authentic buzz-cut scalp stubble shadow when cutting short (#0 or #1)!
       if (guardMaxLen <= 0.16 && uv) {
         const stubbleTarget = guardMaxLen === 0 ? 0.55 : 0.85;
         this.head.paintUV(uv, 0.036, 1, stubbleTarget, Math.min(1.0, dt * 10.0));
       }
     } else if (toolId === 'shears') {
-      // Precision Japanese Shears: trims incrementally on clicks or steady sweeps for smooth layering!
-      const radiusRaw = 0.42;
-      const snipFactor = isClickPulse ? 0.24 : dt * 2.8;
+      const radiusRaw = 0.21;
+      const snipFactor = isClickPulse ? 0.20 : dt * 2.4;
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
         const edge = 1.0 - dist / radiusRaw;
-        // Shears don't buzz down to skin — minimum natural scissor trim ~0.12
-        const minScissor = 0.11;
+        const minScissor = 0.10;
         if (s.length > minScissor + 0.01) {
           const cutAmt = Math.min(s.length - minScissor, snipFactor * (0.4 + 0.6 * edge) * (0.85 + s.seed * 0.3));
           if (cutAmt > 0.002) {
             s.length -= cutAmt;
             hairsCut++;
             totalCutLen += cutAmt;
-            anyDirty = true;
+            anyParamsDirty = true;
+            anyStateDirty = true;
             if (Math.random() < Math.min(0.35, cutAmt * 4.2)) {
               tmpWorld.copy(s.pos).applyMatrix4(headMatWorld);
-              this._spawnClipping(tmpWorld, worldNormal, cutAmt);
+              this._spawnClipping(tmpWorld, worldNormal, cutAmt, s);
             }
           }
         }
@@ -1029,8 +1466,7 @@ export class HairSimulation {
         sArr[s.idx * 4 + 3] = Math.max(0, s.length - s.targetLength);
       });
     } else if (toolId === 'razor') {
-      // Damascus Straight Razor: ultra-crisp 0.0mm clean shave + buttery foam-clear trail!
-      const radiusRaw = 0.34;
+      const radiusRaw = 0.16;
       const foamHere = this.head.sampleFoamUV(uv);
 
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
@@ -1041,16 +1477,17 @@ export class HairSimulation {
             s.length = 0.0;
             hairsCut++;
             totalCutLen += delta;
-            anyDirty = true;
+            anyParamsDirty = true;
+            anyStateDirty = true;
             if (Math.random() < 0.22) {
               tmpWorld.copy(s.pos).applyMatrix4(headMatWorld);
-              this._spawnClipping(tmpWorld, worldNormal, delta);
+              this._spawnClipping(tmpWorld, worldNormal, delta, s);
             }
           }
           if (s.foam > 0.02) {
             clearedFoam += s.foam;
             s.foam = 0.0;
-            anyDirty = true;
+            anyStateDirty = true;
           }
           pArr[s.idx * 4 + 0] = 0;
           sArr[s.idx * 4 + 2] = 0;
@@ -1059,167 +1496,303 @@ export class HairSimulation {
       });
 
       if (uv) {
-        // Wipe foam trail cleanly & polish skin smooth (clear stubble shadow!)
         if (foamHere > 0.08) clearedFoam += foamHere * 2.5;
-        this.head.paintUV(uv, 0.032, 0, 0.0, 0.92); // Clear foam!
-        this.head.paintUV(uv, 0.028, 1, 0.08, 0.65); // Baby-smooth clean shave!
+        this.head.paintUV(uv, 0.032, 0, 0.0, 0.92);
+        this.head.paintUV(uv, 0.028, 1, 0.08, 0.65);
 
-        // Pro barber mechanic: dry straight-razor scraping on dense stubble without foam irritates skin!
         if (foamHere < 0.18 && hairsCut > 4) {
           dryRazorWarning = true;
           this.head.paintUV(uv, 0.024, 2, 0.85, Math.min(1.0, dt * 5.2));
           if (Math.random() < dt * 3.5) this.head.triggerFlinch(0.65);
         }
       }
-    } else if (toolId === 'brush') {
-      // Badger Shaving Brush: paints thick creamy white lather foam onto skin & beard strands!
-      const radiusRaw = 0.52;
+    } else if (toolId === 'lather' || toolId === 'brush') {
+      const radiusRaw = 0.24;
       if (uv) {
         this.head.paintUV(uv, 0.048, 0, 1.0, Math.min(1.0, dt * 9.5));
-        this.head.paintUV(uv, 0.048, 2, 0.0, Math.min(1.0, dt * 6.0)); // Soothing warm lather calms irritation!
+        this.head.paintUV(uv, 0.048, 2, 0.0, Math.min(1.0, dt * 6.0));
       }
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
         const edge = 1.0 - dist / radiusRaw;
         s.foam = Math.min(1.0, s.foam + dt * 5.5 * edge);
         sArr[s.idx * 4 + 2] = s.foam;
-        anyDirty = true;
+        strandsAffected++;
+        anyStateDirty = true;
       });
-      if (Math.random() < dt * 18) this.spawnMistBurst(worldPoint, worldNormal, true, 4);
+      if (Math.random() < dt * 18) this.spawnFx('bubble', worldPoint, worldNormal, 3);
     } else if (toolId === 'spray') {
-      // Amber Water Mister: sparkling water mist weighs & darkens hair for slick scissor control!
-      const radiusRaw = 0.78;
+      const radiusRaw = 0.32;
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
         const edge = 1.0 - dist / radiusRaw;
-        s.wetness = Math.min(1.0, s.wetness + dt * 2.8 * edge);
+        s.wetness = Math.min(1.0, s.wetness + dt * 3.0 * edge);
         pArr[s.idx * 4 + 3] = s.wetness;
-        anyDirty = true;
+        strandsAffected++;
+        anyParamsDirty = true;
       });
-      if (Math.random() < dt * 26) this.spawnMistBurst(worldPoint, worldNormal, false, 10);
-      // Slight squint/flinch if sprayed directly near the face/nose
-      if (rawPos.z > 1.8 && rawPos.y > 0.8 && rawPos.y < 2.2 && Math.random() < dt * 3.0) {
-        this.head.triggerFlinch(0.45);
-      }
+      if (Math.random() < dt * 26) this.spawnFx('mist', worldPoint, worldNormal, 9);
+    }
+
+    // =========================================================================
+    // STAGE 3: ARTISAN HAIR DYE (染发) — Per-Strand Live Pigment Painting!
+    // =========================================================================
+    else if (toolId === 'dye_brush') {
+      const radiusRaw = 0.24;
+      const isClear = !this.activeDyeHex;
+      const targetCol = this.activeDyeLinear;
+
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        if (s.zone === ZONES.BEARD) return;
+        const edge = 1.0 - dist / radiusRaw;
+        const rate = Math.min(1.0, dt * 6.5 * (0.45 + 0.55 * edge));
+
+        if (isClear) {
+          s.dyeStrength = Math.max(0.0, s.dyeStrength - rate);
+        } else {
+          if (s.dyeStrength < 0.08) {
+            s.dyeR = targetCol.r;
+            s.dyeG = targetCol.g;
+            s.dyeB = targetCol.b;
+          } else {
+            s.dyeR += (targetCol.r - s.dyeR) * rate * 0.8;
+            s.dyeG += (targetCol.g - s.dyeG) * rate * 0.8;
+            s.dyeB += (targetCol.b - s.dyeB) * rate * 0.8;
+          }
+          s.dyeStrength = Math.min(1.0, s.dyeStrength + rate * 1.15);
+        }
+
+        dArr[s.idx * 4 + 0] = s.dyeR;
+        dArr[s.idx * 4 + 1] = s.dyeG;
+        dArr[s.idx * 4 + 2] = s.dyeB;
+        dArr[s.idx * 4 + 3] = s.dyeStrength;
+        strandsAffected++;
+        anyDyeDirty = true;
+      });
+      if (Math.random() < dt * 16) this.spawnFx('dye', worldPoint, worldNormal, 4, isClear ? null : targetCol);
+    }
+
+    // =========================================================================
+    // STAGE 4: THERMAL PERM & STYLING (热烫造型) — Big Wave, Wool Curl, Flat Iron, Localized Comb!
+    // =========================================================================
+    else if (toolId === 'curler_wave') {
+      // 32mm Rose-Gold Parisian Big Wave Curling Iron
+      const radiusRaw = 0.25;
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        if (s.zone === ZONES.BEARD) return;
+        const edge = 1.0 - dist / radiusRaw;
+        const rate = Math.min(1.0, dt * 4.8 * (0.4 + 0.6 * edge));
+        s.curlAmp += (0.82 - s.curlAmp) * rate;
+        s.curlFreq += (2.35 - s.curlFreq) * rate;
+        s.wetness = Math.max(0.0, s.wetness - dt * 2.5 * edge);
+        cArr[s.idx * 4 + 0] = s.curlAmp;
+        cArr[s.idx * 4 + 1] = s.curlFreq;
+        pArr[s.idx * 4 + 3] = s.wetness;
+        strandsAffected++;
+        anyCurlDirty = true;
+        anyParamsDirty = true;
+      });
+      if (Math.random() < dt * 22) this.spawnFx('steam', worldPoint, worldNormal, 4);
+    } else if (toolId === 'curler_tight') {
+      // 16mm Champagne-Gold Tight Retro Wool-Curl Perm Wand
+      const radiusRaw = 0.23;
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        if (s.zone === ZONES.BEARD) return;
+        const edge = 1.0 - dist / radiusRaw;
+        const rate = Math.min(1.0, dt * 5.0 * (0.4 + 0.6 * edge));
+        s.curlAmp += (1.02 - s.curlAmp) * rate;
+        s.curlFreq += (5.4 - s.curlFreq) * rate;
+        s.wetness = Math.max(0.0, s.wetness - dt * 2.5 * edge);
+        cArr[s.idx * 4 + 0] = s.curlAmp;
+        cArr[s.idx * 4 + 1] = s.curlFreq;
+        pArr[s.idx * 4 + 3] = s.wetness;
+        strandsAffected++;
+        anyCurlDirty = true;
+        anyParamsDirty = true;
+      });
+      if (Math.random() < dt * 24) this.spawnFx('steam', worldPoint, worldNormal, 5);
+    } else if (toolId === 'straightener') {
+      // Ionic Titanium Flat Iron Straightener: sleek glass-hair silk finish!
+      const radiusRaw = 0.24;
+      this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
+        if (s.zone === ZONES.BEARD) return;
+        const edge = 1.0 - dist / radiusRaw;
+        const rate = Math.min(1.0, dt * 6.0 * (0.45 + 0.55 * edge));
+        s.curlAmp += (0.02 - s.curlAmp) * rate;
+        s.curlFreq += (1.6 - s.curlFreq) * rate;
+        s.combX *= 1.0 - rate * 0.45;
+        s.wetness = Math.max(0.0, s.wetness - dt * 3.0 * edge);
+        cArr[s.idx * 4 + 0] = s.curlAmp;
+        cArr[s.idx * 4 + 1] = s.curlFreq;
+        pArr[s.idx * 4 + 3] = s.wetness;
+        sArr[s.idx * 4 + 0] = s.combX + s.dispX;
+        strandsAffected++;
+        anyCurlDirty = true;
+        anyParamsDirty = true;
+        anyStateDirty = true;
+      });
+      if (Math.random() < dt * 16) this.spawnFx('steam', worldPoint, worldNormal, 3);
     } else if (toolId === 'comb') {
-      // Tortoiseshell Comb & Warm Blow-Dryer: styles hair comb direction + dries wetness + blows loose clippings!
-      const radiusRaw = 0.65;
-      // Project stroke direction into head local space
+      // STRICTLY LOCALIZED COMBING FIX:
+      // Only modifies strands physically within brush radius (0.21 raw units)!
+      // NEVER touches global uWindVec so untouched sides of the head stay 100% still!
+      const radiusRaw = 0.21;
       const invMat = new THREE.Matrix3().getNormalMatrix(this.head.animGroup.matrixWorld).invert();
       const localStroke = strokeWorldDir.clone().applyMatrix3(invMat).normalize();
 
       this._forStrandsNear(rawPos, radiusRaw, (s, dist) => {
-        const edge = 1.0 - dist / radiusRaw;
+        const edge = Math.pow(Math.max(0, 1.0 - dist / radiusRaw), 1.35);
         const right = new THREE.Vector3().crossVectors(s.norm, s.flow).normalize();
         const projX = localStroke.dot(right);
         const projLift = localStroke.dot(s.norm);
-        s.combX = THREE.MathUtils.clamp(s.combX + projX * dt * 4.5 * edge, -1.25, 1.25);
-        s.combZ = THREE.MathUtils.clamp(s.combZ + projLift * dt * 3.2 * edge, -0.8, 1.1);
-        s.wetness = Math.max(0.0, s.wetness - dt * 1.4 * edge);
-        s.velX += projX * 1.8 * edge;
-        pArr[s.idx * 4 + 3] = s.wetness;
+        s.combX = THREE.MathUtils.clamp(s.combX + projX * dt * 4.8 * edge, -1.25, 1.25);
+        s.combZ = THREE.MathUtils.clamp(s.combZ + projLift * dt * 3.2 * edge, -0.75, 1.05);
+        s.velX += projX * 1.35 * edge;
         sArr[s.idx * 4 + 0] = s.combX + s.dispX;
         sArr[s.idx * 4 + 1] = s.combZ + s.dispZ;
-        anyDirty = true;
+        strandsAffected++;
+        anyStateDirty = true;
       });
-
-      // Also gently blow off leftover foam flecks & scatter settled floor clippings!
-      if (uv) this.head.paintUV(uv, 0.055, 0, 0.0, Math.min(1.0, dt * 4.0));
-      this.hairUniforms.uWindVec.value.lerp(strokeWorldDir.clone().multiplyScalar(0.55), 0.25);
     }
 
-    if (anyDirty) {
-      this.aParams.needsUpdate = true;
-      this.aState.needsUpdate = true;
-    }
+    if (anyParamsDirty) this.aParams.needsUpdate = true;
+    if (anyStateDirty) this.aState.needsUpdate = true;
+    if (anyDyeDirty) this.aDye.needsUpdate = true;
+    if (anyCurlDirty) this.aCurl.needsUpdate = true;
 
-    return { hairsCut, totalCutLen, clearedFoam, dryRazorWarning };
+    return { hairsCut, totalCutLen, clearedFoam, strandsAffected, dryRazorWarning };
   }
 
   /**
-   * Computes authentic multi-dimensional barber craft scores (0..100):
-   * - Accuracy: how closely each zone matches the client's target hairstyle lengths
-   * - Fade Smoothness: checks smooth transition gradient between adjacent side/crown lengths
-   * - Symmetry: bilateral left vs. right side balance!
-   * - Cleanliness & Safety: clean foam wipe, zero dry-razor skin irritation!
+   * Authentic 4-Stage Salon Evaluation: Wash · Cut · Dye · Perm!
    */
   evaluateHaircut() {
-    const zoneSumErr = new Float32Array(7);
-    const zoneCounts = new Int32Array(7);
-    let leftSum = 0, leftN = 0, rightSum = 0, rightN = 0;
+    const goals = (this.activeClient && this.activeClient.goals) || { wash: false, cut: true };
     let totalErr = 0;
     let overCutPenalty = 0;
-    let roughJumpSum = 0, roughJumpN = 0;
+    let leftSum = 0, leftN = 0, rightSum = 0, rightN = 0;
+
+    // Wash metrics
+    let cleanSum = 0;
+    let foamSum = 0;
+
+    // Dye metrics
+    let scalpCount = 0;
+    let dyedGoodCount = 0;
+    let targetDyeLin = null;
+    if (goals.dye && goals.dye.hex) {
+      targetDyeLin = new THREE.Color(goals.dye.hex).convertSRGBToLinear();
+    }
+
+    // Perm metrics
+    let permMatchSum = 0;
+    let permCheckCount = 0;
 
     for (let i = 0; i < this.strands.length; i++) {
       const s = this.strands[i];
       const diff = s.length - s.targetLength;
       const absErr = Math.abs(diff);
-      // Cutting TOO short hurts slightly more than leaving a tiny bit long (real barber rule!)
-      const weightedErr = diff < -0.06 ? absErr * 1.45 : absErr;
+      const weightedErr = diff < -0.06 ? absErr * 1.4 : absErr;
       totalErr += weightedErr;
-      if (diff < -0.18) overCutPenalty += 1;
-
-      zoneSumErr[s.zone] += weightedErr;
-      zoneCounts[s.zone]++;
+      if (diff < -0.18) overCutPenalty++;
 
       if (s.zone === ZONES.LEFT_SIDE) { leftSum += s.length; leftN++; }
       if (s.zone === ZONES.RIGHT_SIDE) { rightSum += s.length; rightN++; }
-    }
 
-    // Check local fade smoothness on sampled side/back strands
-    for (let i = 0; i < this.strands.length; i += 40) {
-      const s = this.strands[i];
-      if (s.zone === ZONES.LEFT_SIDE || s.zone === ZONES.RIGHT_SIDE || s.zone === ZONES.BACK_NAPE) {
-        const next = this.strands[(i + 1) % this.strands.length];
-        if (s.pos.distanceToSquared(next.pos) < 0.25) {
-          roughJumpSum += Math.abs(s.length - next.length);
-          roughJumpN++;
+      cleanSum += s.cleanRatio;
+      foamSum += s.foam;
+
+      if (s.zone !== ZONES.BEARD && s.length > 0.08) {
+        scalpCount++;
+
+        if (targetDyeLin) {
+          if (s.dyeStrength > 0.45) {
+            const dr = s.dyeR - targetDyeLin.r;
+            const dg = s.dyeG - targetDyeLin.g;
+            const db = s.dyeB - targetDyeLin.b;
+            const colorDist = Math.sqrt(dr * dr + dg * dg + db * db);
+            if (colorDist < 0.42) dyedGoodCount++;
+          }
+        }
+
+        if (goals.perm) {
+          const ampErr = Math.abs(s.curlAmp - goals.perm.targetAmp);
+          const freqErr = goals.perm.targetAmp > 0.25 ? Math.abs(s.curlFreq - goals.perm.targetFreq) * 0.14 : 0;
+          permMatchSum += Math.max(0, 1.0 - ampErr * 1.35 - freqErr);
+          permCheckCount++;
         }
       }
     }
 
-    const avgErr = totalErr / this.strands.length;
-    const accuracy = Math.round(THREE.MathUtils.clamp(100 - avgErr * 195 - (overCutPenalty / this.strands.length) * 45, 18, 100));
+    const N = Math.max(1, this.strands.length);
+    const avgErr = totalErr / N;
+    const accuracy = Math.round(THREE.MathUtils.clamp(100 - avgErr * 195 - (overCutPenalty / N) * 40, 20, 100));
 
     const leftAvg = leftN ? leftSum / leftN : 0;
     const rightAvg = rightN ? rightSum / rightN : 0;
-    const symDiff = Math.abs(leftAvg - rightAvg);
-    const symmetry = Math.round(THREE.MathUtils.clamp(100 - symDiff * 240, 35, 100));
+    const symmetry = Math.round(THREE.MathUtils.clamp(100 - Math.abs(leftAvg - rightAvg) * 220, 40, 100));
 
-    const avgJump = roughJumpN ? roughJumpSum / roughJumpN : 0.05;
-    const fadeBlend = Math.round(THREE.MathUtils.clamp(100 - Math.max(0, avgJump - 0.06) * 260, 40, 100));
-
-    const remFoam = this.head.getRemainingFoamScore();
+    const remSkinFoam = this.head.getRemainingFoamScore();
     const irr = this.head.getIrritationScore();
-    const cleanliness = Math.round(THREE.MathUtils.clamp(100 - remFoam * 260 - irr * 600, 30, 100));
+    const avgClean = cleanSum / N;
+    const avgFoam = foamSum / N;
+    const washScore = goals.wash
+      ? Math.round(THREE.MathUtils.clamp(avgClean * 100 - avgFoam * 55 - remSkinFoam * 90, 0, 100))
+      : Math.round(THREE.MathUtils.clamp(100 - remSkinFoam * 220 - avgFoam * 80 - irr * 500, 30, 100));
 
-    const overall = Math.round(accuracy * 0.50 + symmetry * 0.18 + fadeBlend * 0.17 + cleanliness * 0.15);
+    const dyeTargetCov = (goals.dye && goals.dye.minCoverage) || 0.45;
+    const dyeCov = scalpCount ? dyedGoodCount / scalpCount : 0;
+    const dyeScore = targetDyeLin
+      ? Math.round(THREE.MathUtils.clamp((dyeCov / dyeTargetCov) * 100, 0, 100))
+      : 100;
+
+    const permScore = goals.perm && permCheckCount
+      ? Math.round(THREE.MathUtils.clamp((permMatchSum / permCheckCount) * 112, 0, 100))
+      : 100;
+
+    const cutScore = Math.round(accuracy * 0.72 + symmetry * 0.28);
+
+    // Weighted overall score strictly aligned with what THIS client requested!
+    let wSum = 0;
+    let scoreAcc = 0;
+    const addPart = (val, w) => { scoreAcc += val * w; wSum += w; };
+
+    if (goals.wash) addPart(washScore, 0.22);
+    if (goals.cut !== false) addPart(cutScore, goals.dye || goals.perm ? 0.26 : 0.78);
+    if (goals.dye) addPart(dyeScore, 0.26);
+    if (goals.perm) addPart(permScore, 0.26);
+    if (!goals.wash) addPart(washScore, 0.14); // Always reward clean rinse & zero razor rash
+
+    const overall = Math.round(wSum > 0 ? scoreAcc / wSum : 100);
     const grade =
-      overall >= 93 ? 'S+' :
-      overall >= 86 ? 'S' :
-      overall >= 78 ? 'A' :
-      overall >= 68 ? 'B' : 'C';
+      overall >= 92 ? 'S+' :
+      overall >= 85 ? 'S' :
+      overall >= 76 ? 'A' :
+      overall >= 65 ? 'B' : 'C';
 
-    const zoneProgress = {};
-    const names = ['crown', 'fringe', 'left', 'right', 'back', 'sideburns', 'beard'];
-    for (let z = 0; z < 7; z++) {
-      const zErr = zoneCounts[z] ? zoneSumErr[z] / zoneCounts[z] : 0;
-      zoneProgress[names[z]] = Math.round(THREE.MathUtils.clamp(100 - zErr * 195, 0, 100));
-    }
-
-    return { overall, grade, accuracy, symmetry, fadeBlend, cleanliness, zoneProgress };
+    return {
+      overall,
+      grade,
+      washScore,
+      cutScore,
+      dyeScore,
+      permScore,
+      accuracy,
+      symmetry,
+      cleanliness: washScore,
+      goals,
+    };
   }
 
   update(dt) {
-    // Relax blow-dryer wind smoothly
-    this.hairUniforms.uWindVec.value.multiplyScalar(Math.max(0, 1 - dt * 5.0));
+    // Relax localized hairdryer wind smoothly when dryer stops
+    this.hairUniforms.uWindVec.value.multiplyScalar(Math.max(0, 1 - dt * 6.5));
 
-    // Spring-damper physics on displaced strands
+    // Localized spring-damper physics on displaced strands
     const sArr = this.aState.array;
     let springDirty = false;
     for (let i = 0; i < this.strands.length; i++) {
       const s = this.strands[i];
       if (Math.abs(s.velX) > 0.002 || Math.abs(s.dispX) > 0.002) {
-        s.velX += (-s.dispX * 38.0 - s.velX * 7.5) * dt;
+        s.velX += (-s.dispX * 38.0 - s.velX * 7.8) * dt;
         s.dispX += s.velX * dt;
         sArr[i * 4 + 0] = s.combX + s.dispX;
         springDirty = true;
@@ -1227,20 +1800,19 @@ export class HairSimulation {
     }
     if (springDirty) this.aState.needsUpdate = true;
 
-    // Update falling physical 3D cut hair clippings (gravity + air drag + barber cape slide + oak floor settle!)
+    // Falling physical 3D dyed hair clippings
     let clipUpdated = false;
     for (let i = 0; i < this.maxClippings; i++) {
       const c = this.clipData[i];
       if (!c.active || c.settled) continue;
 
-      c.vel.y -= 3.6 * dt; // lighter gravity due to featherweight hair air drag
+      c.vel.y -= 3.5 * dt;
       c.vel.multiplyScalar(Math.max(0, 1 - dt * 1.45));
       c.pos.addScaledVector(c.vel, dt);
       c.rot.x += c.angVel.x * dt;
       c.rot.y += c.angVel.y * dt;
       c.rot.z += c.angVel.z * dt;
 
-      // Gentle slide off customer's barber cape shoulders!
       const dxC = c.pos.x;
       const dzC = c.pos.z + 0.55;
       const rCape = Math.hypot(dxC, dzC);
@@ -1251,7 +1823,6 @@ export class HairSimulation {
         c.vel.z += dzC * inv * push;
       }
 
-      // Settle naturally onto the herringbone oak floorboards!
       if (c.pos.y <= 0.006) {
         c.pos.y = 0.006 + Math.random() * 0.004;
         c.rot.x = Math.PI / 2;
@@ -1268,26 +1839,26 @@ export class HairSimulation {
     }
     if (clipUpdated) this.clipMesh.instanceMatrix.needsUpdate = true;
 
-    // Update sparkling water mist & foam burst particles
-    let mistDirty = false;
-    for (let i = 0; i < this.maxMist; i++) {
-      if (this.mistLife[i] <= 0) continue;
-      this.mistLife[i] -= dt;
-      if (this.mistLife[i] <= 0) {
-        this.mistPos[i * 3 + 1] = -10;
+    // Multi-FX particles (soap bubbles rising, shower droplets falling, thermal steam curling up!)
+    let fxDirty = false;
+    for (let i = 0; i < this.maxParticles; i++) {
+      if (this.fxLife[i] <= 0) continue;
+      this.fxLife[i] -= dt;
+      if (this.fxLife[i] <= 0) {
+        this.fxPos[i * 3 + 1] = -10;
       } else {
-        this.mistVel[i * 3 + 1] -= 0.75 * dt;
-        this.mistVel[i * 3 + 0] *= 0.96;
-        this.mistVel[i * 3 + 2] *= 0.96;
-        this.mistPos[i * 3 + 0] += this.mistVel[i * 3 + 0] * dt;
-        this.mistPos[i * 3 + 1] += this.mistVel[i * 3 + 1] * dt;
-        this.mistPos[i * 3 + 2] += this.mistVel[i * 3 + 2] * dt;
+        this.fxVel[i * 3 + 1] -= this.fxGrav[i] * dt;
+        this.fxVel[i * 3 + 0] *= 0.96;
+        this.fxVel[i * 3 + 2] *= 0.96;
+        this.fxPos[i * 3 + 0] += this.fxVel[i * 3 + 0] * dt;
+        this.fxPos[i * 3 + 1] += this.fxVel[i * 3 + 1] * dt;
+        this.fxPos[i * 3 + 2] += this.fxVel[i * 3 + 2] * dt;
       }
-      mistDirty = true;
+      fxDirty = true;
     }
-    if (mistDirty) {
-      this.mistPoints.geometry.attributes.position.needsUpdate = true;
-      this.mistPoints.geometry.attributes.color.needsUpdate = true;
+    if (fxDirty) {
+      this.fxPoints.geometry.attributes.position.needsUpdate = true;
+      this.fxPoints.geometry.attributes.color.needsUpdate = true;
     }
   }
 }

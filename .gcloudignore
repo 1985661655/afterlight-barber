@@ -9,3 +9,4 @@ coverage/
 *.d.ts
 *.tsbuildinfo
 tools/bake_gi
+public/

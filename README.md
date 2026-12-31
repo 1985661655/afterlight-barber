@@ -1,84 +1,64 @@
-# Atelier Lumière · 光影理发沙龙 (Afterlight Barber)
+# 华城美发屋 · Atelier Lumière (Afterlight 3D Hair Salon)
 
-A photorealistic 3D browser barbershop and hair-sculpting game inspired by **Afterlight · Piscine des Ormes**, built with **Three.js (WebGL 2)**, a custom **multi-threaded C++ Monte Carlo 4-Bounce Global Illumination Baker**, **real-time planar mirror reflections**, **16,500+ GPU-instanced dynamic hair & beard strands**, and a **procedural spatial Web Audio ASMR engine**.
+A photorealistic 3D Parisian full-service hair salon game (**洗 · 剪 · 染 · 烫**) powered by **Three.js (WebGL 2)**, a custom **multi-threaded C++ Monte Carlo 4-Bounce Global Illumination Baker**, **real-time planar Baroque mirror reflections**, **3 distinct open-eyed Female & Male CC0 human models**, **18,000+ GPU-instanced 7-segment dynamic hair strands**, **13 realistic salon tools**, and **full mobile touchscreen gesture optimization**.
 
 ---
 
-## Core Visual & Technical Architecture (Afterlight-Grade Rendering)
+## Core Visual & Technical Architecture
 
 1. **C++ 4-Bounce Monte Carlo Path-Traced Global Illumination (`tools/bake_gi.cpp`)**
-   - Multi-threaded OpenMP C++ path tracer (`g++ -O3 -fopenmp`) traces golden-hour sunlight streaming through tall Parisian arched storefront windows and bouncing up to 4 times across herringbone oak floorboards, deep emerald/ivory glazed ceramic tiles, and veined Carrara marble.
-   - Bakes **separate HDR RGBM Direct & Multi-Bounce Indirect Lightmaps** for all 7 architectural surfaces (`public/lightmaps/gi_bundle.bin`) plus a **320-probe 3D 6-direction Ambient-Cube Irradiance Grid** for dynamic objects (the client's head, 16.5K hair strands, barber tools, and chair).
-   - **Press `G` live at any time** to toggle multi-bounce indirect GI on/off and observe true oak & emerald color bleeding into shaded recesses.
+   - Multi-threaded OpenMP C++ path tracer (`g++ -O3 -fopenmp`) traces golden-hour sunlight streaming through Parisian arched windows and bouncing up to 4 times across herringbone oak floorboards, deep emerald/ivory glazed tiles, and veined Carrara marble.
+   - Bakes separate HDR RGBM Direct & Multi-Bounce Indirect Lightmaps (`public/lightmaps/gi_bundle.bin`) plus a 320-probe 3D 6-direction Ambient-Cube Irradiance Grid.
+   - **Press `G` live at any time** to toggle multi-bounce indirect GI on/off.
 
-2. **Flat-Diffuse PBR Textures + Custom GLSL Glazed Ceramic & Oak Shaders (`src/engine/AfterlightShaders.js`)**
-   - Uses flat uniform-lit diffuse albedo textures with zero baked highlights; custom GLSL shaders compute beveled running-bond subway tiles, recessed lime mortar grout, per-tile kiln-fired micro-tilt normals, grazing-angle Fresnel window reflections, and wet-sink roughness variations.
-   - **Real-Time Planar Baroque Wall Mirror** (`THREE.Reflector`) lets you inspect the client's face, hairline, and your moving clippers live from behind the chair.
-   - **HDR Post-Processing (`src/engine/AfterlightComposer.js`)**: Half-float MSAA HDR render target, selective golden-hour `UnrealBloomPass`, Narkowicz ACES Filmic tone mapping, and toggleable Afterlight optical bodycam distortion, micro-chromatic aberration, film grain, and native resolution scaling.
+2. **Full Parisian Salon Architecture & True 3D Exterior Street (`src/scene/BarbershopScene.js`)**
+   - Features real **French glass-paneled entrance doors** (`OUVERT · 华城美发屋`), sculpted vintage leather salon chair on hydraulic chrome pedestal, rolling stainless tool trolley, waiting lounge tufted sofa, glass retail display vitrine, marble washbasin with chrome faucet, coat rack, and real-time planar mirror (`THREE.Reflector`).
+   - Outside the arched storefront windows sits a **true 3D Parisian Haussmann boulevard** (cobblestone roadway, granite curbs, 3 multi-story Haussmann apartment buildings with balconies, wrought-iron street lamp, sidewalk café bistro table & chairs, swaying trees, and golden-hour sky dome) with true 3D parallax and perspective.
 
-3. **Laser-Scanned 3D Head & 16,500+ Dynamic Curved Hair Strands (`src/hair/`)**
-   - Built on the laser-scanned `LeePerrySmith.glb` head mesh with `three-mesh-bvh` accelerated raycasting (`< 0.02ms`), custom golden-hour Subsurface Scattering (SSS) wrap lighting, and a live 256×256 RGBA skin overlay canvas for frothy shaving foam, buzz-cut stubble shadow, dry-razor redness, and toggleable barber chalk guide lines (`H`).
-   - **16,500+ GPU-Instanced Curved Strands** with Kajiya-Kay / Scheuermann dual-shifted anisotropic specular highlights, calibrated root-to-tip melanin palettes, wetness darkening & clumping, interactive comb/wind spring-damper physics, and **2,400 physical 3D cut hair clippings** that burst off the blades, slide down the barber cape, and accumulate on the oak floor.
+3. **3 Open-Eyed Female & Male 3D Models + 18,000-Strand 4-Stage GPU Hair Physics (`src/hair/`)**
+   - Distinct realistic **open-eyed female & male CC0 3D models** (`female_paris.glb`, `female_amara.glb`, `male_classic.glb`) with organic eye-blink animation, glossy eye reflections, golden-hour subsurface scattering, and `three-mesh-bvh` accelerated raycasting.
+   - **18,000 GPU-instanced 7-segment ribbon strands** (13,000 adaptive on mobile) with GPU head-ellipsoid collision drape pushout (so long female hair cascades cleanly around cheeks & shoulders), Kajiya-Kay dual-shifted anisotropic highlights, live per-strand 3D hair dye (`aDye`), live per-strand 3D helical curl/wave geometry (`aCurl`), strictly localized combing, spatially attenuated hairdryer airstream, and 100% Apple Silicon Metal NaN-safe GLSL shaders + `SanitizeHDRShader` bloom firewall.
 
 ---
 
-## World-Class Barber Gameplay & Game Feel
+## Full-Service 4-Stage Salon Gameplay (洗 · 剪 · 染 · 烫)
 
-- **6 Animated Tactile Tools**:
-  - `1` **Vintage Electric Clipper** with **6 color-coded Snap-On Guard Combs** (`#0` 0mm Skin through `#5` 24mm, switchable via `[` / `]`) that physically enforce fade millimeter limits!
-  - `2` **Japanese Damascus Shears** with snapping animated blades for layered thinning and crown texturizing.
-  - `3` **Folding Straight Razor** for crisp `0.0mm` skin shaves and hairline edge-ups — glides effortlessly through warm shaving foam with glistening clear trails, and warns with tactile tremor if scraped aggressively on dry skin.
-  - `4` **Badger Shaving Brush** to paint thick warm creamy lather onto beard, sideburns, and nape.
-  - `5` **Amber Glass Water Mister** spraying golden-lit sparkling droplets that dampen and weigh down stray cowlicks.
-  - `6` **Tortoiseshell Comb & Vintage Blow-Dryer** to sculpt comb flow direction (pompadours, side parts, mohawks) and dry/clean loose foam.
-- **Career Mode (5 Signature Parisian Clients)** & **Free Studio Sandbox**: Live multi-axis craft evaluation (Accuracy, Fade Smoothness, Bilateral Symmetry, Cleanliness/Skin Safety) + **Mirror Reveal & Downloadable Polaroid Snapshot** (`Space`).
-- **Procedural Spatial Web Audio ASMR (`src/audio/BarberAudio.js`)**: Zero external audio files — synthesized ceramic-tiled salon convolution reverb + load-reactive clipper motor pitch drop & fibrous hair-shearing crackle proportional to hairs cut per frame!
+- **① 洗护 (Wash & Care)**: Aesop-style Salon Shampoo (billowing lather + rising iridescent 3D soap bubbles) · Chrome Handheld Shower Sprayer (sparkling water streams rinsing away foam & grease) · Matte-Black Pro Ionic Hairdryer (localized airstream).
+- **② 精剪 (Precision Cut & Shave)**: BabylissPRO GoldFX Cordless Clipper (`#0`–`#5` color-coded snap guards with 19 oscillating teeth) · Japanese Steel Shears · Knurled Chrome Safety Razor · Walnut Badger Shaving Lather · Apothecary Amber Water Mister. Falling 3D hair clippings inherit each cut strand's live dyed color.
+- **③ 染发 (Artisan Hair Dye)**: Live per-strand 3D pigment brush with **12 luxury salon colors** (`玫瑰雾粉`, `香槟铂金`, `树莓酒红`, `焦糖暖茶`, `落日橘铜`, `雾霾冰蓝`, `极光魅紫`, `森系青木`, `冷调挂耳银`, `黑茶冷棕`, `樱花蜜桃`, `漂洗还原`) + 1-tap **巴黎渐层挑染 (Ombré)** & **一键全头染**.
+- **④ 热烫造型 (Thermal Perm & Styling)**: 32mm Rose-Gold Big-Wave Curling Iron (`185°C` OLED) · 16mm Champagne-Gold Tight Wool-Curl Perm Wand (`200°C` OLED) · Ionic Titanium Clamping Flat Iron (all emitting rising thermal steam wisps) · Strictly localized Walnut Paddle Hairbrush.
+- **6 Diverse Female & Male Career Clients** (Chloé Moreau, Amara Diallo, Lin Mei, Léo Laurent, Elena Rossi, Marcus Vance) + **Free Studio Sandbox** with live 3-model switching & Polaroid reveal (`Space`).
+
+---
+
+## Desktop & Mobile Controls
+
+| Input | Action |
+|---|---|
+| **Left Click / 1-Finger Drag on Hair** | Apply active Wash / Cut / Dye / Perm tool |
+| **Left Drag on Background / Right Drag** | Full 360° horizontal + vertical pitch (`-0.65` to `+1.35`) 3D orbit |
+| **Right Slider / `W` `S` / 2-Finger Vertical Drag** | Move camera height vertically up & down |
+| **Scroll Wheel / 2-Finger Pinch** | Smooth macro zoom |
+| `Q` / `E` | Spin the hydraulic barber chair |
+| `1` – `5` / `[` `]` | Select tools in active stage / step Clipper guards (`#0`–`#5`) |
+| `G` / `H` / `L` / `M` | Toggle Multi-Bounce GI / Chalk Guide / Inspection Lamp / Mirror View |
+| `Z` / `R` / `Space` | Undo / Regrow (Free Studio) / Ring Bell & Polaroid Reveal |
 
 ---
 
 ## Quick Start
 
 ```bash
-# Install dependencies (bun or npm)
 bun install
-
-# Optional: Re-bake C++ 4-Bounce Path-Traced GI Lightmaps & 3D Probes
-npm run bake-gi
-
-# Run local development server
-npm run dev
-
-# Build & run production server on http://localhost:8080
 npm run build
 npm start
 ```
 
 ---
 
-## Controls
-
-| Input | Action |
-|---|---|
-| **Left Click + Drag** | Apply active barber tool on scalp / beard |
-| **Right Click + Drag** (or `A` / `D`) | Orbit camera smoothly around the chair |
-| `Q` / `E` | Spin the hydraulic Belmont barber chair |
-| **Scroll Wheel** (or `W` / `S`) | Smooth macro zoom |
-| `1` – `6` | Switch between Clipper, Shears, Straight Razor, Shaving Brush, Water Mister, Comb & Dryer |
-| `[` / `]` | Step Clipper Guard Comb (`#0` 0mm – `#5` 24mm) |
-| `G` | Toggle C++ Path-Traced Multi-Bounce Global Illumination (ON / OFF) |
-| `H` | Toggle Diegetic Barber Chalk Guide & Excess Tip Highlight |
-| `L` | Toggle Real-Time Dynamic Inspection Lamp & 1-Bounce Fill |
-| `M` | Switch to Live Baroque Wall Mirror Check View |
-| `Z` | Undo last haircut stroke |
-| `R` | Instant Hair Regrowth Tonic (Free Studio Mode) |
-| `Space` | Ring Brass Service Bell · Finish & Polaroid Reveal |
-| `Esc` | Open Afterlight Graphics & Optics Inspector |
-
----
-
 ## Open-Source Reuse & Credits
 
-- **3D Laser-Scanned Human Head (`LeePerrySmith.glb` & skin maps)**: *Infinite, 3D Head Scan* by **Lee Perry-Smith** (www.triplegangers.com / www.ir-ltd.net), distributed via `mrdoob/three.js` under **Creative Commons Attribution 3.0 Unported (CC-BY 3.0)**.
-- **Calibrated Hair & Beard Color Palettes**: Adapted from [`creategamecharacters/threejs-hair-shader`](https://github.com/creategamecharacters/threejs-hair-shader) by Sander Mørch-Jensen (**MIT License**).
-- **Anisotropic Dual-Shifted Hair Specular Shading Reference**: Inspired by Scheuermann / Kajiya-Kay strand shading in [`AEspinosaDev/Three-Hair`](https://github.com/AEspinosaDev/Three-Hair) (**MIT License**).
-- **Core Libraries**: [Three.js](https://threejs.org/) (**MIT**), [`three-mesh-bvh`](https://github.com/gkjohnson/three-mesh-bvh) (**MIT**), [Vite](https://vite.dev/) (**MIT**), [Express](https://expressjs.com/) (**MIT**).
+- **High-Detail CC0 3D Human Heads, Salon Tools, Furniture & Parisian Exterior GLBs**: Sourced from [`mintdotgg/free-3d-models`](https://github.com/mintdotgg/free-3d-models) under **CC0 1.0 Universal (Public Domain)**.
+- **Calibrated Hair Color Palettes**: Adapted from [`creategamecharacters/threejs-hair-shader`](https://github.com/creategamecharacters/threejs-hair-shader) (**MIT License**).
+- **Anisotropic Hair Specular Shading Reference**: Inspired by [`AEspinosaDev/Three-Hair`](https://github.com/AEspinosaDev/Three-Hair) (**MIT License**).
+- **Core Libraries**: [Three.js](https://threejs.org/), [`three-mesh-bvh`](https://github.com/gkjohnson/three-mesh-bvh), [Vite](https://vite.dev/), [Express](https://expressjs.com/) (**MIT**).
