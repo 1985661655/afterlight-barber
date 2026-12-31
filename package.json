@@ -1,0 +1,22 @@
+{
+  "name": "afterlight-barber",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atelier Afterlight — Photorealistic 3D Barbershop & Hair-Sculpting Game with Path-Traced GI, Real-Time Planar Mirror, 18K Dynamic Strands & Spatial Audio",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node server.js",
+    "bake-gi": "g++ -O3 -std=c++17 -fopenmp tools/bake_gi.cpp -o tools/bake_gi && ./tools/bake_gi"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "three": "^0.172.0",
+    "three-mesh-bvh": "^0.8.3"
+  },
+  "devDependencies": {
+    "vite": "^6.0.11"
+  }
+}

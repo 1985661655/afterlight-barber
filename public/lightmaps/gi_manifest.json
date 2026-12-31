@@ -1,0 +1,19 @@
+{
+  "rgbmMaxRange": 8.0,
+  "lightmaps": {
+    "floor": { "width": 128, "height": 128, "directOffset": 0, "indirectOffset": 65536 },
+    "ceiling": { "width": 128, "height": 128, "directOffset": 131072, "indirectOffset": 196608 },
+    "wall_front": { "width": 128, "height": 96, "directOffset": 262144, "indirectOffset": 311296 },
+    "wall_back": { "width": 128, "height": 96, "directOffset": 360448, "indirectOffset": 409600 },
+    "wall_right": { "width": 128, "height": 96, "directOffset": 458752, "indirectOffset": 507904 },
+    "wall_left": { "width": 128, "height": 96, "directOffset": 557056, "indirectOffset": 606208 },
+    "counter_top": { "width": 128, "height": 48, "directOffset": 655360, "indirectOffset": 679936 }
+  },
+  "probes": {
+    "dims": [8, 5, 8],
+    "min": [-2.75, 0.25, -2.35],
+    "max": [2.75, 3.35, 2.95],
+    "floatOffset": 704512,
+    "floatCount": 11520
+  }
+}

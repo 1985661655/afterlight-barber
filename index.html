@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Atelier Lumière · 光影理发沙龙 — Afterlight 3D Barber</title>
+  <meta name="description" content="Photorealistic 3D Parisian Barbershop & Hair-Sculpting Experience powered by C++ Path-Traced Global Illumination, Real-Time Planar Mirror Reflections, 16K Dynamic Hair Strands & Tactile Procedural Audio." />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="canvas-root"></div>
+
+  <!-- Minimalist Loading Veil -->
+  <div id="loading-veil" class="veil">
+    <div class="veil-inner">
+      <div class="veil-eyebrow">ATELIER LUMIÈRE · PARIS</div>
+      <div class="veil-title">正在装载全局光照与发丝物理</div>
+      <div class="loading-bar"><div id="loading-fill" class="loading-fill"></div></div>
+      <div id="loading-status" class="veil-sub">加载路径追踪光照贴图与三维辐照度探针...</div>
+    </div>
+  </div>
+
+  <!-- Atmospheric Title Overlay (Sits directly over live sunlit 3D barbershop!) -->
+  <div id="title-overlay" class="title-overlay hidden">
+    <div class="title-card">
+      <div class="title-crest">MAISON DE COIFFURE · EST. 1924</div>
+      <h1 class="title-main">光影理发沙龙</h1>
+      <div class="title-sub-en">ATELIER LUMIÈRE · AFTERLIGHT BARBER</div>
+      <p class="title-desc">
+        午后金色阳光穿过巴黎拱窗，在釉面瓷砖与人字拼橡木之间真实反弹。<br />
+        拿起镀铬推剪、大马士革直刃剃刀与日式剪刀，在实时壁镜前雕琢一万六千根动态发丝。
+      </p>
+      <div class="title-actions">
+        <button id="btn-start-career" class="btn-primary">开始今日营业 · Salon Day</button>
+        <button id="btn-start-free" class="btn-secondary">自由创作台 · Free Studio</button>
+      </div>
+      <div class="title-hints">
+        <span>建议佩戴耳机 · 体验实时推剪声场</span>
+        <span class="dot">·</span>
+        <span>按 <kbd>G</kbd> 实时开关路径追踪反弹光</span>
+        <span class="dot">·</span>
+        <span>右键旋转理发椅 · 左键修剪</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Minimal Luxury In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Left: Client Order & Craft Gauge -->
+    <div class="hud-top-left">
+      <div class="client-card">
+        <div class="client-header">
+          <div>
+            <div id="client-name" class="client-name">Léo Laurent</div>
+            <div id="client-style" class="client-style">经典法式低渐变 · Low Skin Fade</div>
+          </div>
+          <div class="salon-wallet">
+            <span class="wallet-label">今日收益</span>
+            <span id="wallet-euros" class="wallet-val">€0</span>
+          </div>
+        </div>
+        <p id="client-quote" class="client-quote"></p>
+        <div id="client-tips" class="client-tips"></div>
+
+        <div id="score-strip" class="score-strip">
+          <div class="score-pill">
+            <span class="s-lbl">完成度</span>
+            <div class="s-track"><div id="bar-overall" class="s-fill"></div></div>
+            <span id="val-overall" class="s-num">0%</span>
+          </div>
+          <div class="score-meta">
+            <span>对称 <strong id="val-sym">100</strong></span>
+            <span>渐变 <strong id="val-fade">100</strong></span>
+            <span>净面 <strong id="val-clean">100</strong></span>
+          </div>
+        </div>
+
+        <!-- Free Studio Quick Palette Controls (visible only in Free Studio) -->
+        <div id="sandbox-controls" class="sandbox-controls hidden">
+          <div class="sb-row">
+            <span class="sb-lbl">发色</span>
+            <div id="palette-swatches" class="swatch-row"></div>
+          </div>
+          <div class="sb-row">
+            <span class="sb-lbl">肤色</span>
+            <div id="skin-swatches" class="swatch-row"></div>
+            <button id="btn-regrow" class="btn-mini" title="一键恢复长发 (R)">一键长发 [R]</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dynamic Tactile Toast (Dry razor warning, GI toggle confirmation, Flow milestone) -->
+      <div id="toast-banner" class="toast-banner hidden"></div>
+    </div>
+
+    <!-- Top Right: Afterlight Quick Switches & Finish Bell -->
+    <div class="hud-top-right">
+      <button id="btn-gi-toggle" class="icon-pill active" title="开关路径追踪全局光照反弹 (G)">
+        <span class="pill-key">G</span>
+        <span id="gi-label">反弹光 GI: 开</span>
+      </button>
+      <button id="btn-guide-toggle" class="icon-pill" title="开关理发粉笔参考线 (H)">
+        <span class="pill-key">H</span>
+        <span>粉笔参考</span>
+      </button>
+      <button id="btn-lamp-toggle" class="icon-pill active" title="开关实时动态补光灯 (L)">
+        <span class="pill-key">L</span>
+        <span>补光灯</span>
+      </button>
+      <button id="btn-undo" class="icon-pill" title="撤销上一笔 (Z)">
+        <span class="pill-key">Z</span>
+        <span>撤销</span>
+      </button>
+      <button id="btn-audio" class="icon-pill active" title="开关声音">
+        <span id="audio-label">声场: 开</span>
+      </button>
+      <button id="btn-settings" class="icon-pill" title="画质与光学镜头设置 (Esc)">
+        <span>画质 · 光学</span>
+      </button>
+      <button id="btn-finish" class="btn-bell" title="摇响铜铃 · 对镜验收作品 (Space)">
+        <span>摇铃验收</span>
+        <kbd>Space</kbd>
+      </button>
+    </div>
+
+    <!-- Right Edge: Silky Camera Angle Presets -->
+    <div class="camera-rail">
+      <button class="cam-btn active" data-cam="portrait">3/4 肖像</button>
+      <button class="cam-btn" data-cam="front">正面</button>
+      <button class="cam-btn" data-cam="left">左侧</button>
+      <button class="cam-btn" data-cam="back">后颈</button>
+      <button class="cam-btn" data-cam="right">右侧</button>
+      <button class="cam-btn" data-cam="crown">俯视顶区</button>
+      <button class="cam-btn cam-mirror" data-cam="mirror">对镜检视 [M]</button>
+    </div>
+
+    <!-- Bottom Center: Luxury Tool Dock + Snap-on Clipper Guards -->
+    <div class="hud-bottom">
+      <div id="guard-tray" class="guard-tray">
+        <span class="guard-title">卡尺限位</span>
+        <div id="guard-buttons" class="guard-buttons"></div>
+      </div>
+
+      <div class="tool-dock">
+        <button class="tool-btn active" data-tool="clipper">
+          <span class="t-key">1</span>
+          <span class="t-name">复古推剪</span>
+          <span class="t-sub">精准渐层</span>
+        </button>
+        <button class="tool-btn" data-tool="shears">
+          <span class="t-key">2</span>
+          <span class="t-name">日式剪刀</span>
+          <span class="t-sub">轻盈打薄</span>
+        </button>
+        <button class="tool-btn" data-tool="razor">
+          <span class="t-key">3</span>
+          <span class="t-name">直刃剃刀</span>
+          <span class="t-sub">贴皮刻线</span>
+        </button>
+        <button class="tool-btn" data-tool="brush">
+          <span class="t-key">4</span>
+          <span class="t-name">热剃须泡</span>
+          <span class="t-sub">柔肤护剃</span>
+        </button>
+        <button class="tool-btn" data-tool="spray">
+          <span class="t-key">5</span>
+          <span class="t-name">琥珀喷壶</span>
+          <span class="t-sub">润湿服帖</span>
+        </button>
+        <button class="tool-btn" data-tool="comb">
+          <span class="t-key">6</span>
+          <span class="t-name">梳吹造型</span>
+          <span class="t-sub">背梳吹净</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Afterlight-Style Graphics & Optics Inspector Drawer -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="settings-panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-eyebrow">AFTERLIGHT RENDERER · 光学与全局光照</div>
+          <h2>画质与引擎调校</h2>
+        </div>
+        <button id="btn-close-settings" class="btn-close">✕</button>
+      </div>
+
+      <div class="telemetry-bar">
+        <div>实际渲染分辨率 <strong id="tel-res">—</strong></div>
+        <div>帧率 <strong id="tel-fps">—</strong></div>
+        <div>动态发丝 <strong id="tel-strands">16,500</strong></div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-row">
+          <div>
+            <strong>路径追踪反弹光 · Bounced GI [G]</strong>
+            <small>关闭后仅保留直射太阳与天光，可直观对比 4 次路径追踪反弹色溢</small>
+          </div>
+          <input id="opt-gi" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>实时平面壁镜反射 · Planar Mirror</strong>
+            <small>实时渲染巴黎巴洛克大壁镜中的正脸与发型镜像</small>
+          </div>
+          <input id="opt-mirror" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>体积丁达尔光束与金尘 · God Rays</strong>
+            <small>拱窗斜射体积光柱与午后漂浮微尘粒子</small>
+          </div>
+          <input id="opt-shafts" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>HDR 物理泛光 · Filmic Bloom</strong>
+            <small>高光釉面瓷砖、镀铬推剪与窗外阳光的柔和光学溢光</small>
+          </div>
+          <input id="opt-bloom" type="checkbox" checked />
+        </label>
+
+        <div class="setting-row">
+          <div>
+            <strong>镜头光学质感 · Bodycam Optics</strong>
+            <small>微广角桶形畸变、边角微色散与 35mm 胶片呼吸微晃</small>
+          </div>
+          <input id="opt-bodycam" type="range" min="0" max="100" value="35" />
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <strong>画面曝光 · HDR Exposure</strong>
+            <small>ACES Filmic 色调映射曝光补偿</small>
+          </div>
+          <input id="opt-exposure" type="range" min="75" max="145" value="108" />
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <strong>午后光影氛围 · Lighting Mood</strong>
+            <small>切换室内光线色温与反弹氛围</small>
+          </div>
+          <div class="mood-pills">
+            <button class="mood-btn active" data-mood="golden">巴黎黄金日落</button>
+            <button class="mood-btn" data-mood="atelier">暖光沙龙</button>
+            <button class="mood-btn" data-mood="morning">塞纳清晨</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <strong>渲染像素倍率 · Native Resolution</strong>
+            <small>在 4K 屏上开启原生分辨率可呈现每根发丝与瓷砖釉面细节</small>
+          </div>
+          <div class="mood-pills">
+            <button class="res-btn" data-dpr="1">性能 1.0×</button>
+            <button class="res-btn active" data-dpr="1.5">高清 1.5×</button>
+            <button class="res-btn" data-dpr="2">原生超清</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-foot">
+        <button id="btn-switch-mode" class="btn-secondary">切换模式（营业 / 自由创作）</button>
+        <button id="btn-resume" class="btn-primary">返回沙龙</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Polaroid Reveal & Craft Scorecard Modal -->
+  <div id="reveal-modal" class="modal-backdrop hidden">
+    <div class="reveal-card">
+      <div class="polaroid-wrap">
+        <img id="polaroid-img" alt="Salon Polaroid Snapshot" />
+        <div class="polaroid-caption">
+          <span id="pol-name">Léo Laurent</span>
+          <span id="pol-style">Low Skin Fade · Paris</span>
+        </div>
+      </div>
+      <div class="reveal-details">
+        <div class="reveal-eyebrow">ATELIER LUMIÈRE · 作品验收单</div>
+        <div class="grade-row">
+          <div id="rev-grade" class="grade-badge">S+</div>
+          <div>
+            <div id="rev-verdict" class="rev-verdict">左岸大师级杰作</div>
+            <div id="rev-reaction" class="rev-reaction">“镜子里的轮廓简直无可挑剔！这就是我梦想中的法式渐变。”</div>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box"><span>造型精准</span><strong id="m-acc">96%</strong></div>
+          <div class="metric-box"><span>渐变过渡</span><strong id="m-fade">94%</strong></div>
+          <div class="metric-box"><span>左右对称</span><strong id="m-sym">98%</strong></div>
+          <div class="metric-box"><span>净面护肤</span><strong id="m-clean">100%</strong></div>
+        </div>
+
+        <div class="payout-bar">
+          <span>本次收入 + 小费</span>
+          <strong id="rev-payout">+€92</strong>
+        </div>
+
+        <div class="reveal-actions">
+          <button id="btn-download-photo" class="btn-secondary">保存拍立得照片</button>
+          <button id="btn-keep-polishing" class="btn-secondary">继续微调</button>
+          <button id="btn-next-client" class="btn-primary">接待下一位客人 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
