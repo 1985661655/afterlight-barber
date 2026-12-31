@@ -120,37 +120,37 @@ export class BarberTools {
     this.tools.razor = razor;
     this.root.add(razor);
 
-    // 4. WALNUT & BADGER-BRISTLE SHAVING BRUSH
+    // 4. WALNUT & BADGER-BRISTLE SHAVING BRUSH (refined salon proportions)
     const brush = new THREE.Group();
     const bristles = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.015, 0.042, 18),
+      new THREE.CylinderGeometry(0.017, 0.011, 0.032, 18),
       new THREE.MeshStandardMaterial({ color: 0xe8e2d5, roughness: 0.92 })
     );
-    bristles.position.y = 0.021;
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.016, 16), brass);
-    ferrule.position.y = 0.048;
-    const bHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.020, 0.056, 16), walnut);
-    bHandle.position.y = 0.082;
+    bristles.position.y = 0.016;
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.010, 0.012, 16), brass);
+    ferrule.position.y = 0.037;
+    const bHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.015, 0.044, 16), walnut);
+    bHandle.position.y = 0.064;
     brush.add(bristles, ferrule, bHandle);
     this.tools.brush = brush;
     this.root.add(brush);
 
-    // 5. AMBER GLASS APOTHECARY WATER MISTER
+    // 5. AMBER GLASS APOTHECARY WATER MISTER (refined sleek bottle)
     const spray = new THREE.Group();
     const amber = new THREE.MeshPhysicalMaterial({
       color: 0x9b4b12,
       roughness: 0.09,
       transmission: 0.55,
-      thickness: 0.04,
+      thickness: 0.03,
       clearcoat: 1.0,
     });
-    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.030, 0.095, 18), amber);
-    bottle.position.set(0, 0.055, 0.085);
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.038, 12), brass);
+    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.022, 0.072, 18), amber);
+    bottle.position.set(0, 0.042, 0.068);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.009, 0.028, 12), brass);
     nozzle.rotation.x = Math.PI / 2;
-    nozzle.position.set(0, 0.106, 0.068);
-    this.sprayTrigger = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.028, 0.010), brass);
-    this.sprayTrigger.position.set(0, 0.092, 0.056);
+    nozzle.position.set(0, 0.082, 0.056);
+    this.sprayTrigger = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.022, 0.008), brass);
+    this.sprayTrigger.position.set(0, 0.070, 0.046);
     spray.add(bottle, nozzle, this.sprayTrigger);
     this.tools.spray = spray;
     this.root.add(spray);

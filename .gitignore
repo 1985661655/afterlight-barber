@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env*
+.firebaserc
 tools/bake_gi
 *.log
 .DS_Store

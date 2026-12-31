@@ -164,27 +164,23 @@ export function createBarbershopWallMaterial({
 
           // Sample flat-diffuse ceramic crazing patina (no baked highlights!)
           vec3 flatGlaze = texture2D(uTileAlbedo, vec2(wx, wy) * 0.65 + rnd * 0.35).rgb;
-          // Convert sRGB-ish flat texture to linear
-          flatGlaze = pow(flatGlaze, vec3(2.2));
+          flatGlaze = pow(max(flatGlaze, vec3(0.0001)), vec3(2.2));
 
-          vec3 emeraldTint = vec3(0.016, 0.082, 0.048) * (1.0 + colorVar * 1.4);
-          vec3 ivoryTint   = vec3(0.68, 0.62, 0.51) * (1.0 + colorVar * 0.55);
+          vec3 emeraldTint = vec3(0.015, 0.078, 0.048) * (1.0 + colorVar * 1.4);
+          vec3 ivoryTint   = vec3(0.68, 0.64, 0.56) * (1.0 + colorVar * 0.55);
           vec3 glazeColor  = (isEmerald ? emeraldTint : ivoryTint) * (0.64 + flatGlaze * 0.58);
 
           // Recessed matte lime-mortar grout
-          vec3 groutColor = isEmerald ? vec3(0.035, 0.042, 0.035) : vec3(0.20, 0.18, 0.15);
+          vec3 groutColor = isEmerald ? vec3(0.035, 0.042, 0.035) : vec3(0.20, 0.18, 0.16);
           baseAlbedo = mix(groutColor, glazeColor, tileMask);
 
           if (isBorderStrip) {
-            // Carved dark emerald/antique ceramic bullnose molding strip
             baseAlbedo = vec3(0.014, 0.056, 0.034) * (0.78 + flatGlaze * 0.35);
             bevelY += sin((wy - 1.15) * 120.0) * 0.28;
             roughness = 0.14;
           } else {
-            // Water patina & glaze sheen variation: smooth glaze (~0.09-0.20), matte grout (~0.93)
             float craze = fract(sin(dot(vec2(wx, wy) * 32.0, vec2(12.9898, 78.233))) * 43758.5453);
             float glazeRough = mix(0.08, 0.20, rnd.y * 0.65 + craze * 0.12);
-            // Subtle wet splash sheen near the wash basin (Z = -2.6, X near 0, Y near 0.9-1.4)
             float sinkProx = exp(-length(vWorldPos - vec3(0.0, 1.05, -2.58)) * 1.6);
             glazeRough = mix(glazeRough, 0.04, sinkProx * 0.65);
             roughness = mix(0.94, glazeRough, tileMask);
@@ -195,10 +191,10 @@ export function createBarbershopWallMaterial({
           N = bumpN;
         } else {
           // Aged Parisian Haussmann plaster upper wall with subtle vertical patina & cornice shadow
-          vec3 plasterTex = pow(texture2D(uPlasterAlbedo, vec2(wx, wy) * 0.45).rgb, vec3(2.2));
+          vec3 plasterTex = pow(max(texture2D(uPlasterAlbedo, vec2(wx, wy) * 0.45).rgb, vec3(0.0001)), vec3(2.2));
           float ageGrad = smoothstep(2.56, 3.55, wy);
           float moisture = 0.88 + 0.12 * sin(wx * 2.3 + wy * 1.7);
-          baseAlbedo = plasterTex * vec3(0.76, 0.70, 0.60) * moisture * mix(1.0, 0.80, ageGrad);
+          baseAlbedo = plasterTex * vec3(0.74, 0.70, 0.63) * moisture * mix(1.0, 0.80, ageGrad);
           roughness = 0.90;
           // Subtle trowel normal bump
           float g1 = texture2D(uPlasterAlbedo, vec2(wx, wy) * 0.45 + vec2(0.004, 0.0)).r;
@@ -232,13 +228,15 @@ export function createBarbershopWallMaterial({
 
         vec3 totalIrr = (directIrr + indirectIrr) * uMoodTint + dynDirect + dynBounce;
 
-        // Diffuse PBR contribution (energy conserved with Fresnel)
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float NoV = max(0.001, dot(N, V));
+        // Diffuse PBR contribution (energy conserved with NaN-safe Fresnel)
+        vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+        float NoV = clamp(dot(N, V), 0.001, 1.0);
         vec3 F0 = vec3(0.045); // ceramic glaze dielectric F0
-        vec3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
+        float fTerm = clamp(1.0 - NoV, 0.0, 1.0);
+        float f2 = fTerm * fTerm;
+        vec3 F = F0 + (1.0 - F0) * (f2 * f2 * fTerm);
         // Attenuate Fresnel on rough grout/plaster
-        F *= (1.0 - roughness * 0.82);
+        F *= clamp(1.0 - roughness * 0.82, 0.0, 1.0);
 
         vec3 diffuse = (1.0 - F) * baseAlbedo * totalIrr * microAO;
 
@@ -256,35 +254,32 @@ export function createBarbershopWallMaterial({
               bool inW1 = abs(hitW.z + 0.85) < 0.72 && hitW.y > 0.25 && hitW.y < 3.05;
               bool inW2 = abs(hitW.z - 1.25) < 0.72 && hitW.y > 0.25 && hitW.y < 3.05;
               if (inW1 || inW2) {
-                // Soft window mullions in reflection
                 float mull = smoothstep(0.02, 0.05, abs(hitW.z + 0.85)) * smoothstep(0.02, 0.05, abs(hitW.z - 1.25));
-                envRefl = vec3(2.8, 2.0, 1.25) * uMoodTint * mix(0.25, 1.0, mull);
+                envRefl = vec3(2.4, 1.8, 1.2) * uMoodTint * mix(0.25, 1.0, mull);
               } else {
-                envRefl = vec3(0.18, 0.16, 0.13) * (0.4 + 0.6 * uGiBounce);
+                envRefl = vec3(0.16, 0.15, 0.13) * (0.4 + 0.6 * uGiBounce);
               }
             }
           } else {
-            envRefl = mix(vec3(0.10, 0.12, 0.09), vec3(0.32, 0.26, 0.19), R.y * 0.5 + 0.5) * (0.35 + 0.65 * uGiBounce);
+            envRefl = mix(vec3(0.09, 0.11, 0.09), vec3(0.28, 0.24, 0.19), clamp(R.y * 0.5 + 0.5, 0.0, 1.0)) * (0.35 + 0.65 * uGiBounce);
           }
         }
 
         // Direct specular highlight from sun & warm pendant bulbs on glazed tile bevels!
-        vec3 Hsun = normalize(uSunDir + V);
+        vec3 Hsun = normalize(uSunDir + V + vec3(1e-6));
         float specPow = mix(180.0, 14.0, roughness * roughness);
-        float specSun = pow(max(0.0, dot(N, Hsun)), specPow) * (1.0 - roughness) * 0.85;
-        // Modulate sun specular by direct lightmap visibility so shaded tiles don't get false sun glints!
+        float specSun = pow(max(0.0001, dot(N, Hsun)), specPow) * max(0.0, 1.0 - roughness) * 0.65;
         float sunVis = smoothstep(0.35, 1.25, length(directIrr));
 
-        vec3 Hlamp = normalize(lDir + V);
-        float specLamp = pow(max(0.0, dot(N, Hlamp)), specPow * 0.6) * (1.0 - roughness) * attenLamp * 0.55;
+        vec3 Hlamp = normalize(lDir + V + vec3(1e-6));
+        float specLamp = pow(max(0.0001, dot(N, Hlamp)), specPow * 0.6) * max(0.0, 1.0 - roughness) * attenLamp * 0.45;
 
-        // Roughness blur attenuation on reflections
-        float gloss = pow(1.0 - roughness, 2.2);
+        float gloss = pow(max(0.0001, 1.0 - roughness), 2.2);
         vec3 specular = F * envRefl * gloss * 1.15 * microAO
-                      + uSunColor * specSun * sunVis * 0.45
+                      + uSunColor * specSun * sunVis * 0.35
                       + uDynLampColor * specLamp;
 
-        vec3 color = diffuse + specular;
+        vec3 color = clamp(diffuse + specular, vec3(0.0), vec3(10.0));
         gl_FragColor = vec4(color, 1.0);
       }
     `,
@@ -346,17 +341,18 @@ export function createOakFloorMaterial({
 
       void main() {
         vec2 tUv = vWorldPos.xz * 0.58;
-        vec3 tex = pow(texture2D(uAlbedo, tUv).rgb, vec3(2.2));
+        vec3 tex = pow(max(texture2D(uAlbedo, tUv).rgb, vec3(0.0001)), vec3(2.2));
         float lum = dot(tex, vec3(0.3, 0.59, 0.11));
 
         // Derive realistic parquet plank normal & micro-grain from flat albedo derivatives
-        float lx = dot(pow(texture2D(uAlbedo, tUv + vec2(0.0025, 0.0)).rgb, vec3(2.2)), vec3(0.3, 0.59, 0.11));
-        float lz = dot(pow(texture2D(uAlbedo, tUv + vec2(0.0, 0.0025)).rgb, vec3(2.2)), vec3(0.3, 0.59, 0.11));
+        float lx = dot(pow(max(texture2D(uAlbedo, tUv + vec2(0.0025, 0.0)).rgb, vec3(0.0001)), vec3(2.2)), vec3(0.3, 0.59, 0.11));
+        float lz = dot(pow(max(texture2D(uAlbedo, tUv + vec2(0.0, 0.0025)).rgb, vec3(0.0001)), vec3(2.2)), vec3(0.3, 0.59, 0.11));
         vec3 N = normalize(vec3((lum - lx) * 3.8, 1.0, (lum - lz) * 3.8));
 
-        // Footstep scuff wear ring around the barber chair (0, -0.55) vs satin waxed oak elsewhere
+        // Footstep scuff wear ring around the barber chair (0, -0.55) — NaN-safe square (NEVER pow(neg, 2.0)!)
         float chairDist = length(vWorldPos.xz - vec2(0.0, -0.55));
-        float wearRing = exp(-pow(chairDist - 0.85, 2.0) * 2.2);
+        float wearDelta = chairDist - 0.85;
+        float wearRing = exp(-(wearDelta * wearDelta) * 2.2);
         // Dark plank seams are matte, varnished oak planks have warm satin sheen
         float seamMask = smoothstep(0.04, 0.14, lum);
         float roughness = mix(0.88, mix(0.24, 0.48, wearRing), seamMask);
@@ -365,21 +361,23 @@ export function createOakFloorMaterial({
         float chairAO = mix(0.22, 1.0, smoothstep(0.26, 0.62, chairDist));
 
         // Baked C++ 4-bounce HDR Direct + Indirect lightmaps
-        vec3 directIrr = decodeRGBM(texture2D(uDirectLM, vUv), uRgbMaxRange) * uDirectScale;
-        vec3 indirectIrr = decodeRGBM(texture2D(uIndirectLM, vUv), uRgbMaxRange) * uGiBounce;
+        vec3 directIrr = decodeRGBM(texture2D(uDirectLM, vUv), uRgbMaxRange) * uDirectScale * 0.84;
+        vec3 indirectIrr = decodeRGBM(texture2D(uIndirectLM, vUv), uRgbMaxRange) * uGiBounce * 0.92;
 
         // Dynamic inspection lamp contribution
         vec3 toLamp = uDynLampPos - vWorldPos;
         float distL = length(toLamp);
         vec3 lDir = toLamp / max(distL, 0.001);
-        vec3 dynDirect = uDynLampColor * (max(0.0, dot(N, lDir)) / (distL * distL + 0.5));
+        vec3 dynDirect = uDynLampColor * (max(0.0, dot(N, lDir)) / (distL * distL + 0.65));
 
         vec3 totalIrr = (directIrr + indirectIrr) * uMoodTint + dynDirect;
 
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float NoV = max(0.001, dot(N, V));
-        vec3 F = vec3(0.04) + 0.96 * pow(1.0 - NoV, 5.0);
-        F *= (1.0 - roughness * 0.72);
+        vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+        float NoV = clamp(dot(N, V), 0.001, 1.0);
+        float fT = clamp(1.0 - NoV, 0.0, 1.0);
+        float f2 = fT * fT;
+        vec3 F = vec3(0.04) + 0.96 * (f2 * f2 * fT);
+        F *= clamp(1.0 - roughness * 0.72, 0.0, 1.0);
 
         // Analytic grazing reflection of the tall arched French windows across the waxed oak floor!
         vec3 R = reflect(-V, N);
@@ -391,21 +389,21 @@ export function createOakFloorMaterial({
             bool inW1 = abs(hitW.z + 0.85) < 0.72 && hitW.y > 0.25 && hitW.y < 3.05;
             bool inW2 = abs(hitW.z - 1.25) < 0.72 && hitW.y > 0.25 && hitW.y < 3.05;
             if (inW1 || inW2) {
-              reflCol = vec3(2.4, 1.75, 1.05) * uMoodTint;
+              reflCol = vec3(2.2, 1.65, 1.0) * uMoodTint;
             }
           }
         }
 
         // Direct golden sun specular sheen along the sunlit floorboards
-        vec3 H = normalize(uSunDir + V);
+        vec3 H = normalize(uSunDir + V + vec3(1e-6));
         float sunVis = smoothstep(0.45, 1.4, length(directIrr));
-        float spec = pow(max(0.0, dot(N, H)), mix(96.0, 16.0, roughness)) * (1.0 - roughness) * sunVis;
+        float spec = pow(max(0.0001, dot(N, H)), mix(96.0, 16.0, roughness)) * max(0.0, 1.0 - roughness) * sunVis;
 
         vec3 color = (1.0 - F) * tex * totalIrr * chairAO
-                   + F * reflCol * pow(1.0 - roughness, 1.8) * chairAO * 1.1
-                   + uSunColor * spec * 0.35;
+                   + F * reflCol * pow(max(0.0001, 1.0 - roughness), 1.8) * chairAO * 1.1
+                   + uSunColor * spec * 0.30;
 
-        gl_FragColor = vec4(color, 1.0);
+        gl_FragColor = vec4(clamp(color, vec3(0.0), vec3(10.0)), 1.0);
       }
     `,
   });
@@ -479,38 +477,40 @@ export function createBakedSurfaceMaterial({
       ${GI_COMMON_GLSL}
 
       void main() {
-        vec3 tex = pow(texture2D(uAlbedo, vUv * uTileRepeat).rgb, vec3(2.2)) * uTint;
+        vec3 tex = pow(max(texture2D(uAlbedo, vUv * uTileRepeat).rgb, vec3(0.0001)), vec3(2.2)) * uTint;
         vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
 
         float wetMask = exp(-length(vWorldPos - uWetCenter) * 2.8);
         float rough = mix(uBaseRough, 0.04, wetMask * 0.75);
 
-        vec3 directIrr = decodeRGBM(texture2D(uDirectLM, vUv), uRgbMaxRange) * uDirectScale;
-        vec3 indirectIrr = decodeRGBM(texture2D(uIndirectLM, vUv), uRgbMaxRange) * uGiBounce;
+        vec3 directIrr = decodeRGBM(texture2D(uDirectLM, vUv), uRgbMaxRange) * uDirectScale * 0.78;
+        vec3 indirectIrr = decodeRGBM(texture2D(uIndirectLM, vUv), uRgbMaxRange) * uGiBounce * 0.88;
 
         vec3 toLamp = uDynLampPos - vWorldPos;
         float dL = length(toLamp);
         vec3 lDir = toLamp / max(dL, 0.001);
-        vec3 dynDirect = uDynLampColor * (max(0.0, dot(N, lDir)) / (dL * dL + 0.5));
+        vec3 dynDirect = uDynLampColor * (max(0.0, dot(N, lDir)) / (dL * dL + 0.65));
 
         vec3 totalIrr = (directIrr + indirectIrr) * uMoodTint + dynDirect;
 
-        float NoV = max(0.001, dot(N, V));
-        vec3 F = vec3(0.045) + 0.955 * pow(1.0 - NoV, 5.0);
-        F *= (1.0 - rough * 0.8);
+        float NoV = clamp(dot(N, V), 0.001, 1.0);
+        float fT = clamp(1.0 - NoV, 0.0, 1.0);
+        float f2 = fT * fT;
+        vec3 F = vec3(0.045) + 0.955 * (f2 * f2 * fT);
+        F *= clamp(1.0 - rough * 0.8, 0.0, 1.0);
 
         vec3 R = reflect(-V, N);
-        vec3 refl = mix(vec3(0.12, 0.11, 0.09), vec3(0.55, 0.44, 0.30), max(0.0, R.y)) * (0.35 + 0.65 * uGiBounce);
-        if (R.x < -0.1) refl += vec3(0.9, 0.65, 0.38) * max(0.0, -R.x) * uMoodTint;
+        vec3 refl = mix(vec3(0.12, 0.11, 0.09), vec3(0.48, 0.39, 0.28), max(0.0, R.y)) * (0.35 + 0.65 * uGiBounce);
+        if (R.x < -0.1) refl += vec3(0.85, 0.62, 0.36) * max(0.0, -R.x) * uMoodTint;
 
-        vec3 H = normalize(lDir + V);
-        float spec = pow(max(0.0, dot(N, H)), mix(140.0, 12.0, rough)) * (1.0 - rough) / (dL * dL + 0.5);
+        vec3 H = normalize(lDir + V + vec3(1e-6));
+        float spec = pow(max(0.0001, dot(N, H)), mix(140.0, 12.0, rough)) * max(0.0, 1.0 - rough) / (dL * dL + 0.65);
 
         vec3 color = (1.0 - F) * tex * totalIrr
-                   + F * refl * pow(1.0 - rough, 2.0) * 0.95
-                   + uDynLampColor * spec * 0.45;
-        gl_FragColor = vec4(color, 1.0);
+                   + F * refl * pow(max(0.0001, 1.0 - rough), 2.0) * 0.9
+                   + uDynLampColor * spec * 0.38;
+        gl_FragColor = vec4(clamp(color, vec3(0.0), vec3(10.0)), 1.0);
       }
     `,
   });
@@ -552,17 +552,15 @@ export function createGodRayMaterial(sharedUniforms) {
       varying vec3 vWorldPos;
 
       void main() {
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        // Soft grazing angle fade so cone/plane borders vanish organically
-        float edgeFade = pow(abs(dot(normalize(vNormal), V)), 1.35);
-        // Fade along beam length from window (vUv.y=1) down to floor (vUv.y=0)
+        vec3 V = normalize(cameraPosition - vWorldPos + vec3(1e-6));
+        // Soft grazing angle fade (NaN-safe!)
+        float edgeFade = pow(max(0.0001, abs(dot(normalize(vNormal), V))), 1.35);
         float lenFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
         float sideFade = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
-        // Subtle drifting atmospheric dust curtains inside sunbeam
         float wisp = 0.72 + 0.28 * sin(vUv.x * 11.0 + uTime * 0.22 + vWorldPos.z * 2.1)
                            * cos(vUv.y * 7.0 - uTime * 0.14);
-        float alpha = edgeFade * lenFade * sideFade * wisp * 0.095 * uShaftIntensity;
-        vec3 col = vec3(1.0, 0.76, 0.42) * uMoodTint;
+        float alpha = clamp(edgeFade * lenFade * sideFade * wisp * 0.085 * uShaftIntensity, 0.0, 0.5);
+        vec3 col = vec3(1.0, 0.78, 0.46) * uMoodTint;
         gl_FragColor = vec4(col * alpha, alpha);
       }
     `,

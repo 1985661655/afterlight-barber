@@ -5,22 +5,60 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /**
+ * Defensive HDR Sanitizer Pass run BEFORE UnrealBloomPass.
+ * Eliminates any possible NaN / Infinity / negative radiance from entering the
+ * 5-level Gaussian bloom pyramid (prevents stepped black/grey bloom blocks on Apple Silicon Metal GPUs!).
+ */
+const SanitizeHDRShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+
+    bool badFloat(float x) {
+      return !(x >= 0.0 && x <= 65000.0);
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 c = tex.rgb;
+      if (badFloat(c.r)) c.r = 0.0;
+      if (badFloat(c.g)) c.g = 0.0;
+      if (badFloat(c.b)) c.b = 0.0;
+      c = clamp(c, vec3(0.0), vec3(12.0));
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `,
+};
+
+/**
  * Afterlight Cinematic HDR Post-Processing Pipeline:
- * - Half-Float HDR MSAA RenderTarget
- * - Subtle Golden-Hour Physical Bloom (window highlights & chrome speculars)
- * - Custom Bodycam / Cinema Lens Shader: ACES Filmic Tone Mapping, subtle barrel optics,
- *   edge chromatic aberration, organic 35mm grain, lens vignette, and warm shadow lift.
+ * - Half-Float HDR RenderTarget (no flaky WebGL2 MSAA-HalfFloat resolve bugs on Metal!)
+ * - SanitizeHDRPass firewall before Bloom
+ * - Subtle Golden-Hour Physical Bloom
+ * - Custom Bodycam / Cinema Lens Shader: ACES Filmic Tone Mapping, zoom-compensated
+ *   barrel optics, micro chromatic aberration, 35mm film grain, and warm shadow balance.
  */
 const AfterlightLensShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uExposure: { value: 1.08 },
-    uBodycam: { value: 0.35 },      // 0 = pure clean optics, 1 = full Afterlight bodycam lens
-    uVignette: { value: 0.38 },
-    uGrain: { value: 0.022 },
-    uChromatic: { value: 0.0014 },
-    uFlash: { value: 0.0 },         // Polaroid camera shutter flash!
+    uExposure: { value: 1.02 },
+    uBodycam: { value: 0.30 },
+    uVignette: { value: 0.34 },
+    uGrain: { value: 0.018 },
+    uChromatic: { value: 0.0012 },
+    uFlash: { value: 0.0 },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
   },
   vertexShader: /* glsl */ `
@@ -43,7 +81,6 @@ const AfterlightLensShader = {
     uniform vec2 uResolution;
     varying vec2 vUv;
 
-    // Narkowicz ACES Filmic Tone Mapping curve
     vec3 acesFilm(vec3 x) {
       const float a = 2.51;
       const float b = 0.03;
@@ -57,44 +94,52 @@ const AfterlightLensShader = {
       return fract(sin(dot(uv + fract(t * 0.37), vec2(12.9898, 78.233))) * 43758.5453);
     }
 
+    vec3 safeSample(vec2 uv) {
+      vec3 c = texture2D(tDiffuse, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+      if (!(c.r >= 0.0 && c.r <= 65000.0)) c.r = 0.0;
+      if (!(c.g >= 0.0 && c.g <= 65000.0)) c.g = 0.0;
+      if (!(c.b >= 0.0 && c.b <= 65000.0)) c.b = 0.0;
+      return max(c, vec3(0.0));
+    }
+
     void main() {
       vec2 centered = vUv * 2.0 - 1.0;
       float r2 = dot(centered, centered);
 
-      // Subtle optical barrel lens distortion (zoom-compensated so edges never show black borders!)
-      float k = 0.028 * uBodycam;
+      // Zoom-compensated subtle barrel optics (zero black corner margins!)
+      float k = 0.022 * uBodycam;
       vec2 warped = centered * (1.0 - k + k * r2);
       vec2 uv = clamp(warped * 0.5 + 0.5, 0.001, 0.999);
 
       // Micro radial chromatic aberration near frame corners
-      vec2 caOffset = centered * (uChromatic * (0.35 + 1.2 * uBodycam)) * r2;
-      float r = texture2D(tDiffuse, uv + caOffset).r;
-      float g = texture2D(tDiffuse, uv).g;
-      float b = texture2D(tDiffuse, uv - caOffset).b;
+      vec2 caOffset = centered * (uChromatic * (0.3 + 1.1 * uBodycam)) * r2;
+      float r = safeSample(uv + caOffset).r;
+      float g = safeSample(uv).g;
+      float b = safeSample(uv - caOffset).b;
       vec3 hdr = vec3(r, g, b);
 
       // Exposure + ACES Filmic HDR Tone Mapping
       hdr *= uExposure;
       vec3 col = acesFilm(hdr);
 
-      // Subtle warm golden-hour split-tone (creamy highlights, subtle cool-emerald shadows)
+      // Subtle Afterlight Parisian cinema color balance (cool emerald shadows, creamy warm highlights)
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col, col * vec3(0.95, 1.01, 1.03), (1.0 - smoothstep(0.0, 0.36, lum)) * 0.28);
-      col = mix(col, col * vec3(1.03, 1.005, 0.96), smoothstep(0.55, 1.0, lum) * 0.20);
+      col = mix(col, col * vec3(0.94, 1.01, 1.04), (1.0 - smoothstep(0.0, 0.36, lum)) * 0.28);
+      col = mix(col, col * vec3(1.02, 1.00, 0.97), smoothstep(0.58, 1.0, lum) * 0.16);
 
-      // Optical lens vignette
-      float vig = 1.0 - r2 * (uVignette * (0.55 + 0.55 * uBodycam));
-      col *= clamp(vig, 0.28, 1.0);
+      // Soft optical lens vignette
+      float vig = 1.0 - r2 * (uVignette * (0.52 + 0.48 * uBodycam));
+      col *= clamp(vig, 0.32, 1.0);
 
-      // Organic subtle film grain
-      float grain = (randGrain(vUv * uResolution * 0.35, uTime) - 0.5) * uGrain * (0.55 + 0.85 * uBodycam);
+      // Organic fine 35mm film grain
+      float grain = (randGrain(vUv * uResolution * 0.35, uTime) - 0.5) * uGrain * (0.5 + 0.8 * uBodycam);
       col += grain;
 
       // Polaroid shutter flash overlay
       col = mix(col, vec3(1.0, 0.98, 0.93), clamp(uFlash, 0.0, 1.0));
 
-      // Gamma encode to sRGB
-      col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+      // Gamma encode to sRGB safely
+      col = pow(max(col, vec3(0.00001)), vec3(1.0 / 2.2));
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -108,24 +153,27 @@ export class AfterlightComposer {
 
     const size = new THREE.Vector2();
     renderer.getDrawingBufferSize(size);
-    const gl = renderer.getContext();
-    const rendererStr = String(gl.getParameter(gl.RENDERER) || '');
-    const isSoftware = /swiftshader|llvmpipe|software/i.test(rendererStr);
 
+    // Use clean HalfFloatType without FBO multisample (eliminates Apple Silicon Metal HalfFloat MSAA glitches!)
     const rt = new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
       type: THREE.HalfFloatType,
-      samples: isSoftware ? 0 : 4,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      samples: 0,
     });
 
     this.composer = new EffectComposer(renderer, rt);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
+    this.sanitizePass = new ShaderPass(SanitizeHDRShader);
+    this.composer.addPass(this.sanitizePass);
+
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, size.x), Math.max(1, size.y)),
-      0.16,  // restrained filmic bloom strength
-      0.48,  // soft warm bloom radius
-      1.35   // crisp threshold so only sun shafts & incandescent bulbs bloom
+      0.15,
+      0.45,
+      1.32
     );
     this.composer.addPass(this.bloomPass);
 

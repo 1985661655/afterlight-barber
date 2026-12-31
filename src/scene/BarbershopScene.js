@@ -1085,9 +1085,11 @@ export class BarbershopScene {
           p.y += cos(uTime * 0.17 + ph * 1.7) * 0.09 - mod(uTime * 0.015 * aSeed.y, 0.35);
           p.z += sin(uTime * 0.19 + ph * 2.3) * 0.12;
 
-          // Brighter inside the diagonal golden sunbeams entering from X = -3!
-          float inBeam1 = exp(-pow((p.z + 0.85 + (p.x + 3.0) * 0.62), 2.0) * 1.35);
-          float inBeam2 = exp(-pow((p.z - 1.25 + (p.x + 3.0) * 0.62), 2.0) * 1.35);
+          // Brighter inside the diagonal golden sunbeams entering from X = -3 (NaN-safe square!)
+          float b1 = p.z + 0.85 + (p.x + 3.0) * 0.62;
+          float b2 = p.z - 1.25 + (p.x + 3.0) * 0.62;
+          float inBeam1 = exp(-(b1 * b1) * 1.35);
+          float inBeam2 = exp(-(b2 * b2) * 1.35);
           float beam = clamp(inBeam1 + inBeam2, 0.08, 1.0);
           float twinkle = 0.65 + 0.35 * sin(uTime * 1.9 + ph * 5.0);
           vAlpha = beam * twinkle * (0.18 + 0.45 * aSeed.z);
@@ -1105,9 +1107,9 @@ export class BarbershopScene {
         void main() {
           float d = length(gl_PointCoord - 0.5);
           if (d > 0.5) discard;
-          float soft = pow(1.0 - d * 2.0, 2.2);
+          float soft = pow(max(0.0001, 1.0 - d * 2.0), 2.2);
           vec3 col = vec3(1.0, 0.84, 0.54) * uMoodTint;
-          gl_FragColor = vec4(col, soft * vAlpha * uShaftIntensity * 0.85);
+          gl_FragColor = vec4(col, clamp(soft * vAlpha * uShaftIntensity * 0.85, 0.0, 1.0));
         }
       `,
     });

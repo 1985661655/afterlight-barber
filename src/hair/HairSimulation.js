@@ -511,6 +511,11 @@ export class HairSimulation {
         varying float vGuideExcess;
         varying float vLen;
 
+        vec3 safeNorm(vec3 v, vec3 fb) {
+          float l = length(v);
+          return l > 1e-4 ? (v / l) : fb;
+        }
+
         void main() {
           float physLen = aParams.x;
           float width = aParams.y;
@@ -531,19 +536,19 @@ export class HairSimulation {
           float side = position.x;
 
           vec3 rootLocal = aRootPos * uHeadScale;
-          vec3 N = normalize(aRootNorm);
-          vec3 F = normalize(aFlowDir);
+          vec3 N = safeNorm(aRootNorm, vec3(0.0, 1.0, 0.0));
+          vec3 F = safeNorm(aFlowDir, vec3(0.0, -1.0, 0.0));
 
-          // Organic per-strand curl & comb/spring deflection!
-          vec3 right = normalize(cross(N, F));
-          if (length(right) < 0.01) right = vec3(1.0, 0.0, 0.0);
-          vec3 trueF = normalize(cross(right, N));
+          // Organic per-strand curl & comb/spring deflection (100% NaN-safe cross products!)
+          vec3 rawRight = cross(N, F);
+          vec3 right = safeNorm(rawRight, vec3(1.0, 0.0, 0.0));
+          vec3 trueF = safeNorm(cross(right, N), vec3(0.0, -1.0, 0.0));
 
           // Comb + interactive brush/dryer bend vector
-          vec3 combDir = normalize(trueF + right * aState.x * 1.45 + N * aState.y * 0.65);
+          vec3 combDir = safeNorm(trueF + right * aState.x * 1.45 + N * aState.y * 0.65, trueF);
 
           // Natural lift near root transitioning gracefully to gravity drape + curl toward tip
-          float lift = mix(0.62, 0.24, vWet);
+          float lift = mix(0.60, 0.24, vWet);
           float droop = (0.38 + 0.35 * vWet) * t * t;
           float curlFreq = 4.2 + vSeed * 4.5;
           float curlAmp = (0.0045 + 0.006 * vSeed) * (1.0 - vWet * 0.55) * physLen * 12.0;
@@ -553,7 +558,7 @@ export class HairSimulation {
           vec3 windOffset = uWindVec * (t * t * physLen * 1.85);
 
           // Parametric curved spine from root to tip
-          vec3 spineDir = normalize(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop, 0.0), t));
+          vec3 spineDir = safeNorm(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop, 0.0), t), combDir);
           vec3 offset = spineDir * (physLen * t)
                       + right * (sin(t * curlFreq + vSeed * 6.283) * curlAmp * t + sway)
                       + windOffset;
@@ -562,18 +567,17 @@ export class HairSimulation {
 
           // Compute exact curve tangent for Kajiya-Kay anisotropic specular shading!
           float tNext = min(1.0, t + 0.08);
-          vec3 spineDir2 = normalize(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop * 1.15, 0.0), tNext));
-          vec3 localTan = normalize(spineDir2 + right * cos(t * curlFreq + vSeed * 6.283) * curlAmp * 1.2);
+          vec3 spineDir2 = safeNorm(mix(N * lift + combDir * (1.0 - lift), combDir + vec3(0.0, -droop * 1.15, 0.0), tNext), combDir);
+          vec3 localTan = safeNorm(spineDir2 + right * cos(t * curlFreq + vSeed * 6.283) * curlAmp * 1.2, spineDir2);
 
           // Twist strand ribbon width partially toward view for lush volumetric fullness from every angle
           vec4 worldSpine = modelMatrix * vec4(localSpine, 1.0);
-          vec3 wTan = normalize(mat3(modelMatrix) * localTan);
-          vec3 wNorm = normalize(mat3(modelMatrix) * N);
-          vec3 viewDir = normalize(cameraPosition - worldSpine.xyz);
-          vec3 ribbonSide = normalize(cross(wTan, viewDir));
-          // Blend slightly with natural root twist so mirror & grazing views stay thick
-          vec3 altSide = normalize(mat3(modelMatrix) * right);
-          ribbonSide = normalize(mix(ribbonSide, altSide, 0.22));
+          vec3 wTan = safeNorm(mat3(modelMatrix) * localTan, vec3(0.0, -1.0, 0.0));
+          vec3 wNorm = safeNorm(mat3(modelMatrix) * N, vec3(0.0, 1.0, 0.0));
+          vec3 viewDir = safeNorm(cameraPosition - worldSpine.xyz, vec3(0.0, 0.0, 1.0));
+          vec3 altSide = safeNorm(mat3(modelMatrix) * right, vec3(1.0, 0.0, 0.0));
+          vec3 ribbonSide = safeNorm(cross(wTan, viewDir), altSide);
+          ribbonSide = safeNorm(mix(ribbonSide, altSide, 0.24), altSide);
 
           // Wet hair clumps slightly narrower; thicker near base
           float actualWidth = width * mix(1.0, 0.78, vWet) * (1.0 + vFoam * 0.45);
@@ -581,7 +585,8 @@ export class HairSimulation {
 
           vWorldPos = worldPos;
           vWorldTangent = wTan;
-          vWorldNormal = normalize(mix(wNorm, normalize(cross(ribbonSide, wTan)), 0.45));
+          vec3 faceN = safeNorm(cross(ribbonSide, wTan), wNorm);
+          vWorldNormal = safeNorm(mix(wNorm, faceN, 0.45), wNorm);
 
           gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
         }
@@ -611,6 +616,11 @@ export class HairSimulation {
         varying float vGuideExcess;
         varying float vLen;
 
+        vec3 safeNormF(vec3 v, vec3 fb) {
+          float l = length(v);
+          return l > 1e-4 ? (v / l) : fb;
+        }
+
         vec3 evalHairProbeCube(vec3 n) {
           vec3 n2 = n * n;
           return n2.x * (n.x > 0.0 ? uProbeCube[0] : uProbeCube[1])
@@ -618,19 +628,19 @@ export class HairSimulation {
                + n2.z * (n.z > 0.0 ? uProbeCube[4] : uProbeCube[5]);
         }
 
-        // Scheuermann / Kajiya-Kay shifted anisotropic strand highlight
+        // Scheuermann / Kajiya-Kay shifted anisotropic strand highlight (100% NaN-safe on Metal!)
         float kajiyaSpec(vec3 T, vec3 V, vec3 L, float shift, float expPow) {
-          vec3 N = normalize(vWorldNormal);
-          vec3 Ts = normalize(T + N * shift);
-          vec3 H = normalize(L + V);
-          float dotTH = dot(Ts, H);
-          float sinTH = sqrt(max(0.0, 1.0 - dotTH * dotTH));
+          vec3 N = safeNormF(vWorldNormal, vec3(0.0, 1.0, 0.0));
+          vec3 Ts = safeNormF(T + N * shift, T);
+          vec3 H = safeNormF(L + V, vec3(0.0, 1.0, 0.0));
+          float dotTH = clamp(dot(Ts, H), -1.0, 1.0);
+          float sinTH = sqrt(max(0.0001, 1.0 - dotTH * dotTH));
           float dirAtten = smoothstep(-1.0, 0.0, dotTH);
           return dirAtten * pow(sinTH, expPow);
         }
 
         void main() {
-          // Soft cross-strand fiber shading (darker edges, brighter core -> realistic cylindrical fiber!)
+          // Soft cross-strand fiber shading (cylindrical fiber depth)
           float across = abs(vUv.x - 0.5) * 2.0;
           float cylShade = sqrt(max(0.15, 1.0 - across * across * 0.75));
 
@@ -638,7 +648,7 @@ export class HairSimulation {
           float tipT = smoothstep(0.08, 0.88, vUv.y);
           vec3 baseCol = mix(uRootColor, uTipColor, tipT);
           float seedMul = 1.0 + (vSeed - 0.5) * uSeedVar * 1.45;
-          baseCol *= seedMul;
+          baseCol *= max(0.2, seedMul);
 
           // Wet hair deepens melanin saturation & boosts specular sheen!
           baseCol *= mix(1.0, 0.58, vWet);
@@ -649,13 +659,15 @@ export class HairSimulation {
           // Hair-to-hair self-occlusion darkening at roots for deep natural volume!
           float rootAO = mix(0.28, 1.0, smoothstep(0.0, 0.55, vUv.y)) * cylShade;
 
-          vec3 T = normalize(vWorldTangent);
-          vec3 N = normalize(vWorldNormal);
-          vec3 V = normalize(cameraPosition - vWorldPos);
-          vec3 L = normalize(uSunDir);
+          vec3 T = safeNormF(vWorldTangent, vec3(0.0, -1.0, 0.0));
+          vec3 N = safeNormF(vWorldNormal, vec3(0.0, 1.0, 0.0));
+          vec3 V = safeNormF(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+          vec3 L = safeNormF(uSunDir, vec3(-0.7, 0.5, 0.5));
 
-          // Wrapped Kajiya-Kay diffuse (hair scatters softly around the cylinder!)
-          float sinTL = sqrt(max(0.0, 1.0 - pow(dot(T, L), 2.0)));
+          // Wrapped Kajiya-Kay diffuse — CRITICAL FIX: dTL * dTL instead of pow(dTL, 2.0)!
+          // In Metal/GLSL, pow(negative, 2.0) returns NaN and explodes UnrealBloomPass!
+          float dTL = clamp(dot(T, L), -1.0, 1.0);
+          float sinTL = sqrt(max(0.0, 1.0 - dTL * dTL));
           float diffSun = mix(max(0.0, dot(N, L)), sinTL * 0.75, 0.55);
 
           // Dual-shifted Marschner/Scheuermann specular lobes (physically energy-conserving!)
@@ -665,7 +677,7 @@ export class HairSimulation {
           float spec1 = kajiyaSpec(T, V, L, -0.07 + shiftNoise, specPow1);
           float spec2 = kajiyaSpec(T, V, L,  0.12 + shiftNoise, specPow2);
 
-          // Dynamic Inspection Lamp contribution (clamped distance so close lamp never blasts white!)
+          // Dynamic Inspection Lamp contribution
           vec3 toLamp = uDynLampPos - vWorldPos;
           float dL = length(toLamp);
           vec3 lDir = toLamp / max(dL, 0.001);
@@ -674,11 +686,12 @@ export class HairSimulation {
           float specLamp = kajiyaSpec(T, V, lDir, -0.06 + shiftNoise, specPow1 * 0.7) * attenL;
 
           // C++ Path-Traced 3D Ambient Cube Room GI (toggles cleanly with G key!)
-          vec3 giIrr = evalHairProbeCube(N);
+          vec3 giIrr = max(evalHairProbeCube(N), vec3(0.0));
 
-          // Subtle golden-hour rim translucency on sunlit hair silhouettes
-          float backScatter = pow(max(0.0, dot(V, -L)), 4.0) * pow(vUv.y, 1.8) * (1.0 - vFoam);
-          float fresnelRim = pow(1.0 - max(0.0, dot(N, V)), 3.8) * (0.2 + 0.8 * vUv.y);
+          // Subtle golden-hour rim translucency (100% NaN-safe clamped pow bases!)
+          float backScatter = pow(max(0.0001, dot(V, -L)), 4.0) * pow(max(0.0001, vUv.y), 1.8) * (1.0 - vFoam);
+          float ndv = clamp(dot(N, V), 0.0, 1.0);
+          float fresnelRim = pow(max(0.0001, 1.0 - ndv), 3.8) * (0.2 + 0.8 * vUv.y);
 
           // Dark hair naturally has restrained dielectric specular; wet hair boosts sheen
           float hairAlbedLum = dot(baseCol, vec3(0.3, 0.59, 0.11));
@@ -696,7 +709,7 @@ export class HairSimulation {
             col = mix(col, vec3(1.05, 0.78, 0.32), pulse * 0.48);
           }
 
-          gl_FragColor = vec4(col, 1.0);
+          gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(8.0)), 1.0);
         }
       `,
     });

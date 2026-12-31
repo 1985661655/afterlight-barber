@@ -231,20 +231,21 @@ export class ClientHead {
         .replace(
           '#include <dithering_fragment>',
           /* glsl */ `
-          // Inject C++ Path-Traced 3D Ambient Cube GI + Golden-Hour Subsurface Wrap Scattering!
-          vec3 skN = normalize(vSkinWorldNorm);
-          vec3 skV = normalize(cameraPosition - vSkinWorldPos);
-          vec3 giIrr = evalSkinProbeCube(skN);
+          // Inject C++ Path-Traced 3D Ambient Cube GI + Golden-Hour Subsurface Wrap Scattering (100% NaN-safe!)
+          vec3 skN = normalize(vSkinWorldNorm + vec3(1e-6));
+          vec3 skV = normalize(cameraPosition - vSkinWorldPos + vec3(1e-6));
+          vec3 giIrr = max(evalSkinProbeCube(skN), vec3(0.0));
           vec4 ovG = texture2D(uOverlayMap, vSkinUv);
 
           // Subsurface wrap lighting: warm crimson-gold glow across terminator & thin ears!
           float ndlSun = dot(skN, uSunDir);
           float wrap = max(0.0, (ndlSun + 0.45) / 1.45);
-          float rimSSS = pow(1.0 - max(0.0, dot(skN, skV)), 3.0) * max(0.0, dot(-skV, uSunDir) * 0.5 + 0.5);
-          vec3 sss = uSssColor * uSunColor * (wrap * 0.09 + rimSSS * 0.24) * (1.0 - ovG.r * 0.85);
+          float ndv = clamp(dot(skN, skV), 0.0, 1.0);
+          float rimSSS = pow(max(0.0001, 1.0 - ndv), 3.0) * max(0.0, dot(-skV, uSunDir) * 0.5 + 0.5);
+          vec3 sss = uSssColor * uSunColor * (wrap * 0.09 + rimSSS * 0.22) * (1.0 - ovG.r * 0.85);
 
           // Add baked room GI color bleeding (modulated cleanly by G toggle inside uProbeCube!)
-          gl_FragColor.rgb += diffuseColor.rgb * giIrr * 0.24 + sss;
+          gl_FragColor.rgb = clamp(gl_FragColor.rgb + diffuseColor.rgb * giIrr * 0.24 + sss, vec3(0.0), vec3(8.0));
           #include <dithering_fragment>
           `
         );
